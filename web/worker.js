@@ -38,57 +38,135 @@ async function load() {
   return asr;
 }
 
-// Split text into words and spread them across the chunk's time span by length.
-function toWords(text, start, end) {
+/* ---------- speech activity (20 ms frames) ---------- */
+const SR = 16000, FR = 320; // 20 ms
+function voicing(audio) {
+  const n = Math.floor(audio.length / FR), rms = new Float32Array(n);
+  for (let i = 0; i < n; i++) { let q = 0; const o = i * FR; for (let j = 0; j < FR; j += 2) q += audio[o + j] * audio[o + j]; rms[i] = Math.sqrt(q / (FR / 2)); }
+  const sorted = Float32Array.from(rms).sort();
+  const floor = sorted[Math.floor(n * 0.1)] || 0, p90 = sorted[Math.floor(n * 0.9)] || 0;
+  const thr = Math.max(0.006, floor * 2.5, p90 * 0.1);
+  const v = new Uint8Array(n);
+  for (let i = 0; i < n; i++) v[i] = rms[i] > thr ? 1 : 0;
+  // close tiny gaps (inside words) and drop clicks
+  const fill = (val, maxLen) => { let st = -1; for (let i = 0; i <= n; i++) { const on = i < n && v[i] === val; if (on && st < 0) st = i; if (!on && st >= 0) { if (i - st <= maxLen && st > 0 && i < n) for (let k = st; k < i; k++) v[k] = 1 - val; st = -1; } } };
+  fill(0, 6); fill(1, 3);
+  return { v, rms, n };
+}
+// cut the audio into chunks that start and end in pauses (≤ 28 s), so words are never split between windows
+function speechChunks(vo) {
+  const { v, rms, n } = vo, regions = [];
+  let st = -1;
+  for (let i = 0; i <= n; i++) { const on = i < n && v[i]; if (on && st < 0) st = i; if (!on && st >= 0) { regions.push([st, i]); st = -1; } }
+  const merged = [];
+  for (const r of regions) { const last = merged[merged.length - 1]; if (last && r[0] - last[1] < 25) last[1] = r[1]; else merged.push([...r]); } // join if gap < 0.5 s
+  const MAX = 1400, chunks = []; // 28 s in frames
+  let cur = null;
+  const push = (a, b) => chunks.push([Math.max(0, a - 10), Math.min(n, b + 10)]); // 0.2 s padding
+  for (const [a, b] of merged) {
+    if (cur && b - cur[0] <= MAX) { cur[1] = b; continue; }
+    if (cur) push(cur[0], cur[1]);
+    cur = [a, b];
+    while (cur[1] - cur[0] > MAX) { // one long run of talking: cut at the quietest frame in its last 8 s
+      let best = cur[0] + MAX, low = Infinity;
+      for (let i = cur[0] + MAX - 400; i < cur[0] + MAX; i++) if (rms[i] < low) { low = rms[i]; best = i; }
+      push(cur[0], best); cur = [best, cur[1]];
+    }
+  }
+  if (cur) push(cur[0], cur[1]);
+  return chunks;
+}
+// spread a line's words over the voiced frames inside it, so captions follow the actual speech
+function toWords(text, s, e, vo) {
   const parts = text.trim().split(/\s+/).filter(Boolean);
   if (!parts.length) return [];
+  const f0 = Math.max(0, Math.floor(s * 50)), f1 = Math.min(vo.n, Math.ceil(e * 50));
+  const voiced = [];
+  for (let i = f0; i < f1; i++) if (vo.v[i]) voiced.push(i);
   const weights = parts.map((w) => Math.max(2, w.replace(/[^\p{L}\p{N}]/gu, '').length + 1));
   const total = weights.reduce((a, b) => a + b, 0);
-  const span = Math.max(0.2, end - start);
-  let t = start;
+  if (voiced.length < parts.length * 3) { // too little detected speech: fall back to even spread
+    const span = Math.max(0.2, e - s); let t = s;
+    return parts.map((w, i) => { const d = (span * weights[i]) / total; const o = { w, s: +t.toFixed(3), e: +(t + d).toFixed(3) }; t += d; return o; });
+  }
+  let acc = 0;
   return parts.map((w, i) => {
-    const d = (span * weights[i]) / total;
-    const o = { w, s: +t.toFixed(3), e: +(t + d).toFixed(3) };
-    t += d;
-    return o;
+    const a = Math.floor((acc / total) * voiced.length); acc += weights[i];
+    const b = Math.max(a, Math.ceil((acc / total) * voiced.length) - 1);
+    return { w, s: +(voiced[a] / 50).toFixed(3), e: +((voiced[Math.min(b, voiced.length - 1)] + 1) / 50).toFixed(3) };
   });
 }
-
+/* ---------- hallucination filters (Whisper loops on music, noise and silence) ---------- */
+const norm = (t) => t.toLowerCase().replace(/[^\p{L}\p{N}' ]/gu, ' ').replace(/\s+/g, ' ').trim();
+const JUNK = /^(thank you\.?|thanks for watching!?|thank you for watching!?|subtitles by.*|please subscribe.*|you|bye\.?|\.+|♪+|\[.*\]|\(.*\))$/i;
+function collapseLoops(text) {
+  // "I'm just like, I'm just like, I'm just like," -> "I'm just like,"
+  const w = text.split(/\s+/);
+  for (let n = 1; n <= 8; n++) {
+    for (let i = 0; i + n * 3 <= w.length; i++) {
+      const key = norm(w.slice(i, i + n).join(' '));
+      if (!key) continue;
+      let r = 1;
+      while (i + (r + 1) * n <= w.length && norm(w.slice(i + r * n, i + (r + 1) * n).join(' ')) === key) r++;
+      if (r >= (n === 1 ? 4 : 3)) { w.splice(i + n, (r - 1) * n); }
+    }
+  }
+  return w.join(' ');
+}
+function voicedShare(s, e, vo) { const f0 = Math.floor(s * 50), f1 = Math.min(vo.n, Math.ceil(e * 50)); let v = 0; for (let i = f0; i < f1; i++) v += vo.v[i]; return f1 > f0 ? v / (f1 - f0) : 0; }
+function snap(s, e, vo) { // pull a line's edges onto where the speech starts and stops
+  let a = Math.max(0, Math.floor(s * 50)), b = Math.min(vo.n - 1, Math.ceil(e * 50));
+  const lim = 25; // up to 0.5 s
+  let i = a; while (i < b && i - a < lim && !vo.v[i]) i++; if (vo.v[i]) a = i; else { i = a; while (i > 0 && a - i < 15 && !vo.v[i - 1]) i--; }
+  let j = b; while (j > a && b - j < lim && !vo.v[j]) j--; if (vo.v[j]) b = j + 1;
+  return [a / 50, Math.max(a / 50 + 0.2, b / 50)];
+}
+function clean(segments, vo) {
+  const out = [];
+  for (const sg of segments) {
+    let text = collapseLoops(sg.text.trim());
+    const k = norm(text);
+    if (!k || JUNK.test(text.trim())) continue;
+    const words = k.split(' ').length, dur = sg.e - sg.s, share = voicedShare(sg.s, sg.e, vo);
+    if (share < 0.12) continue; // text over silence or steady noise: a hallucination
+    if (words / Math.max(0.3, dur * Math.max(share, 0.3)) > 9) continue; // impossibly fast speech
+    const prev = out[out.length - 1], prev2 = out[out.length - 2];
+    if (prev && norm(prev.text) === k && (dur < 2 || (prev2 && norm(prev2.text) === k))) { prev.e = Math.max(prev.e, sg.e); continue; } // repeated line
+    const [s, e] = snap(sg.s, sg.e, vo);
+    out.push({ s: +s.toFixed(3), e: +e.toFixed(3), text });
+  }
+  for (let i = 0; i < out.length; i++) { if (out[i + 1] && out[i].e > out[i + 1].s) out[i].e = Math.max(out[i].s + 0.1, out[i + 1].s); }
+  return out.map((sg) => ({ ...sg, words: toWords(sg.text, sg.s, sg.e, vo) }));
+}
 self.onmessage = async (ev) => {
   const { type, audio, language } = ev.data;
   if (type !== 'transcribe') return;
   try {
     const model = await load();
     self.postMessage({ type: 'ready' });
-    const SR = 16000, WIN = 29 * SR;
-    const total = audio.length;
-    const segments = [];
-    for (let off = 0; off < total; off += WIN) {
-      const slice = audio.subarray(off, Math.min(total, off + WIN));
-      const t0 = off / SR;
-      // skip near-silent windows
-      let energy = 0;
-      for (let i = 0; i < slice.length; i += 40) energy += slice[i] * slice[i];
-      if (energy / (slice.length / 40) < 1e-6) {
-        self.postMessage({ type: 'progress', done: Math.min(total, off + WIN) / total });
-        continue;
-      }
+    const vo = voicing(audio), chunks = speechChunks(vo);
+    const totalFrames = chunks.reduce((a, [x, y]) => a + (y - x), 0) || 1;
+    let doneFrames = 0;
+    const raw = [];
+    for (const [f0, f1] of chunks) {
+      const slice = audio.subarray(f0 * FR, Math.min(audio.length, f1 * FR)), t0 = f0 / 50;
       const opts = { return_timestamps: true, task: 'transcribe' };
       if (language && language !== 'auto') opts.language = language;
       const out = await model(slice, opts);
-      const chunks = out.chunks && out.chunks.length ? out.chunks : [{ text: out.text, timestamp: [0, slice.length / SR] }];
-      for (const c of chunks) {
-        const txt = (c.text || '').trim();
-        if (!txt) continue;
+      const cks = out.chunks && out.chunks.length ? out.chunks : [{ text: out.text, timestamp: [0, slice.length / SR] }];
+      const fresh = [];
+      for (const c of cks) {
+        const txt = (c.text || '').trim(); if (!txt) continue;
         let [s, e] = c.timestamp;
-        s = (s ?? 0) + t0;
-        e = (e ?? slice.length / SR) + t0;
-        if (e <= s) e = s + 0.5;
-        segments.push({ s: +s.toFixed(3), e: +e.toFixed(3), text: txt, words: toWords(txt, s, e) });
+        s = (s ?? 0) + t0; e = (e ?? slice.length / SR) + t0;
+        e = Math.min(e, f1 / 50); if (e <= s) e = s + 0.5;
+        fresh.push({ s, e, text: txt });
       }
-      self.postMessage({ type: 'progress', done: Math.min(total, off + WIN) / total, segments });
+      raw.push(...fresh);
+      doneFrames += f1 - f0;
+      self.postMessage({ type: 'progress', done: doneFrames / totalFrames, segments: clean(fresh, vo) });
     }
-    self.postMessage({ type: 'done', segments });
+    self.postMessage({ type: 'done', segments: clean(raw, vo) });
   } catch (err) {
     self.postMessage({ type: 'error', message: String(err && err.message || err) });
   }

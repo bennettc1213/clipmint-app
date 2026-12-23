@@ -1328,7 +1328,7 @@ addEventListener('claude:export', (e) => e.detail.setRows?.('#grid', S.clips.map
 const toast = (m, k) => window.CM?.toast(m, k);
 
 /* ---------- transcript cache (IndexedDB): reopen the same video instantly ---------- */
-function cacheKey(f) { return `${f.name}|${f.size}|${f.lastModified}`; }
+function cacheKey(f) { return `t2|${f.name}|${f.size}|${f.lastModified}`; }
 function idb() {
   return new Promise((res) => {
     try { const r = indexedDB.open('clipmint', 1); r.onupgradeneeded = () => r.result.createObjectStore('t'); r.onsuccess = () => res(r.result); r.onerror = () => res(null); }
