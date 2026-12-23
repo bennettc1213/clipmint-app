@@ -175,6 +175,7 @@ $('srt').onchange = async (e) => {
 
 function pickFile(f) {
   if (!/^(video|audio)\//.test(f.type) && !/\.(mp4|mov|webm|mkv|m4v|mp3|wav|m4a)$/i.test(f.name)) return;
+  resetResults(); S.avoid = null;
   S.file = f;
   if (S.url) URL.revokeObjectURL(S.url);
   S.url = URL.createObjectURL(f);
@@ -185,7 +186,9 @@ function pickFile(f) {
 }
 
 drop.addEventListener('submit', (e) => { e.preventDefault(); if (S.file) run(); });
-$('newBtn').onclick = () => { stopPlay(); $('results').hidden = true; $('work').hidden = true; $('home').hidden = false; $('newBtn').hidden = true; };
+$('newBtn').onclick = () => startOver();
+$('regenBtn').onclick = () => regenerate();
+$('resetBtn').onclick = () => startOver();
 
 /* ---------- subtitle import ---------- */
 function parseSubs(txt) {
@@ -227,7 +230,41 @@ function stage(k, st, note) {
 }
 
 /* ---------- main run ---------- */
+// clear everything from the previous video's results (keeps the chosen file)
+function resetResults() {
+  S.run = (S.run || 0) + 1;
+  stopWorker();
+  try { stopPlay(); } catch {}
+  S.clips = []; S.current = null; S.segments = []; S.words = []; S.silences = [];
+  researchOn = false;
+  const g = $('grid'); if (g) g.innerHTML = '';
+  $('errBox').hidden = true;
+  ['frPanel'].forEach((id) => { const n = $(id); if (n) n.hidden = true; });
+  if ($('editor') && !$('editor').hidden) { $('editor').hidden = true; document.body.style.overflow = ''; }
+}
+// back to an empty start screen
+const ZONE_HTML = zone.innerHTML;
+function startOver() {
+  resetResults();
+  S.avoid = null; S.importedSegs = null; $('srtName').textContent = '';
+  if (S.url) URL.revokeObjectURL(S.url);
+  S.file = null; S.url = ''; S.duration = 0;
+  ['vA', 'vP'].forEach((id) => { const v = $(id); v.removeAttribute('src'); v.load(); });
+  zone.innerHTML = ZONE_HTML; $('file').value = ''; $('goBtn').disabled = true;
+  const lm = $('linkMsg'); if (lm) lm.hidden = true;
+  $('results').hidden = true; $('work').hidden = true; $('home').hidden = false; $('newBtn').hidden = true;
+  try { go('create'); } catch {}
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+// same video, new set of clips (uses the saved transcript, so it's quick)
+async function regenerate() {
+  if (!S.file) return;
+  S.avoid = S.clips.map((c) => [c.start, c.end]);
+  await run();
+}
+
 async function run() {
+  resetResults();
   $('home').hidden = true; $('work').hidden = false; $('results').hidden = true; $('empty').hidden = true;
   const skip = !!S.importedSegs;
   initStages(skip);
@@ -262,6 +299,7 @@ async function run() {
     }
     if (!clips || !clips.length) clips = localClips();
     if (!clips.length) clips = localClips([Math.min(8, S.duration * 0.3), Math.max(15, Math.min(90, S.duration))]);
+    S.avoid = null;
     S.clips = clips.map(finishClip);
     S.clips.forEach(scoreClip);
     stage('ai', 'ok', `${S.clips.length} clips`);
@@ -318,15 +356,20 @@ function findSilences(a) {
   }
   return out;
 }
-let worker = null;
+let worker = null, workerBusy = false;
+function stopWorker() { if (worker && workerBusy) { worker.terminate(); worker = null; } workerBusy = false; }
 function transcribe(audio) {
   return new Promise((res, rej) => {
     stage('model', 'on', { fast: 'built in', accurate: 'first run downloads ~80 MB', best: 'first run downloads ~250 MB' }[asrQuality()]);
     worker = worker || new Worker(new URL('worker.js', location.href), { type: 'module' });
+    workerBusy = true;
+    const run = S.run;
     const loads = {};
     const t0 = performance.now();
     worker.onmessage = (e) => {
       const d = e.data;
+      if (S.run !== run) return;
+      if (d.type === 'done' || d.type === 'error') workerBusy = false;
       if (d.type === 'load') { loads[d.file] = d.progress; const avg = Object.values(loads).reduce((a, b) => a + b, 0) / Math.max(1, Object.keys(loads).length); stage('model', 'on', `${avg.toFixed(0)}%`); }
       else if (d.type === 'ready') { stage('model', 'ok', (d.model || '').replace('Xenova/whisper-', 'whisper ')); stage('asr', 'on', 'starting…'); }
       else if (d.type === 'note') toast(d.message, 'warn');
@@ -366,7 +409,7 @@ Rules:
 - Start exactly on a strong hook (a bold claim, question, surprising fact, conflict, or emotional line) — never mid-thought. End on a payoff or punchline, not mid-sentence.
 - Use only timestamps that exist in the transcript (start = a line's start time, end = a line's end time).
 - Clips must not overlap. Prefer variety of topics.
-${focus ? `- The user wants moments matching: "${focus}". Only pick moments relevant to that.\n` : ''}
+${focus ? `- The user wants moments matching: "${focus}". Only pick moments relevant to that.\n` : ''}${S.avoid && S.avoid.length ? `- The user asked for a NEW set. These moments were already suggested — pick different ones (only reuse one if nothing else is nearly as strong): ${S.avoid.map(([a, b]) => `${a.toFixed(1)}-${b.toFixed(1)}`).join(', ')}\n` : ''}
 Score each clip 0-99 with this rubric. Anchor every score to evidence in the transcript.
 - hook (first 3 seconds): 90+ = the opening line alone would stop a stranger (bold claim, specific number, conflict, or a question they need answered). 70 = clear and relevant but ordinary. 50 = slow, generic or needs context. Under 40 = starts mid-thought or with filler.
 - flow: 90+ = tight, one idea, no detours or dead air, ends on a clean payoff. 70 = mostly tight with one slow patch. 50 = rambling or the payoff is weak. Under 40 = cuts off or depends on earlier context.
@@ -442,8 +485,11 @@ function localClips(range) {
     cand.push({ start: segs[i].s, end: segs[j].e + 0.2, score, sub: { Hook: hook, Flow: Math.round(flow), Value: value, Trend: trend }, first });
   }
   cand.sort((a, b) => b.score - a.score);
-  const out = [];
-  for (const c of cand) {
+  const out = [], avoid = S.avoid || [];
+  // a candidate counts as 'already shown' when more than half of it was in an earlier clip
+  const same = (c, [a, b]) => Math.max(0, Math.min(c.end, b) - Math.max(c.start, a)) > 0.5 * Math.min(c.end - c.start, b - a);
+  const fresh = avoid.length ? cand.filter((c) => !avoid.some((r) => same(c, r))) : cand;
+  for (const c of avoid.length ? [...fresh, ...cand.filter((x) => !fresh.includes(x))] : cand) { // new moments first, then the best of the rest
     if (out.length >= n) break;
     if (out.some((o) => c.start < o.end && c.end > o.start)) continue;
     const t = c.first.split(/\s+/).slice(0, 7).join(' ').replace(/[,.;:]$/, '');
@@ -565,8 +611,9 @@ function detect(f, canvas) {
 }
 
 async function trackAll() {
-  const f = await getFD();
-  for (const c of S.clips) {
+  const run = S.run, f = await getFD();
+  for (const c of [...S.clips]) {
+    if (S.run !== run) return;
     if (!c.track) await trackClip(c, f);
     scoreClip(c); updateCard(c);
     await drawThumb(c);
@@ -2506,7 +2553,9 @@ Return ONLY JSON:
 }
 async function researchAll() {
   if (!sampleFn || researchOn) return; researchOn = true;
+  const run = S.run;
   for (const c of [...S.clips].sort((a, b) => b.score - a.score)) {
+    if (S.run !== run) break;
     if (c.research?.ok) continue;
     await researchClip(c);
     if (c.research && c.research.error && /busy/.test(c.research.error)) break;

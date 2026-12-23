@@ -1,5 +1,5 @@
 // Clipmint service worker: caches the app and its AI models after first use, so it opens offline.
-const CACHE = 'clipmint-v12';
+const CACHE = 'clipmint-v13';
 self.addEventListener('install', (e) => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then((c) => c.addAll(['./', './index.html', './app.js', './ui.js', './packs.js', './worker.js', './longaudio.js', './vendor/mp4box.min.js', './manifest.webmanifest']))); });
 self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener('fetch', (e) => {
