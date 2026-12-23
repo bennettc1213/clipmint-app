@@ -27,7 +27,7 @@ const PAGE_SCRIPT = `(() => {
 })()`;
 
 module.exports = function smoke(win) {
-  const video = path.resolve(process.env.CLIPMINT_SMOKE), out = process.env.CLIPMINT_SMOKE_OUT || 'smoke-result.json';
+  const video = path.resolve(process.env.CLIPMINT_SMOKE || 'x'), out = process.env.CLIPMINT_SMOKE_OUT || 'smoke-result.json';
   const t0 = Date.now(), log = [], errors = [];
   let ended = false;
   const step = (m) => { const s = `[${((Date.now() - t0) / 1000).toFixed(1)}s] ${m}`; log.push(s); console.log('SMOKE', s); };
@@ -58,6 +58,15 @@ module.exports = function smoke(win) {
     try {
       step('page loaded');
       await new Promise((r) => setTimeout(r, 2000));
+      if (process.env.CLIPMINT_SMOKE_LINK) {
+        step('downloading link ' + process.env.CLIPMINT_SMOKE_LINK);
+        const r = await wc.executeJavaScript(`new Promise((res) => { const D = window.clipmintDesktop; if (!D) return res({ ok: false, error: 'no desktop bridge' }); const off = D.onLinkProgress((d) => { if (/%/.test(d.msg)) console.log('CLIPMINT_SMOKE ' + JSON.stringify({ type: 'note', msg: d.msg })); }); D.fetchLink(${JSON.stringify(process.env.CLIPMINT_SMOKE_LINK)}, '1080').then((r) => { off(); res(r); }); })`);
+        if (!r.ok) return finish(false, 'link download failed: ' + r.error);
+        step('link downloaded: ' + r.title);
+        await wc.executeJavaScript(`(()=>{const s=document.getElementById('len'); if(s){s.value='auto'; s.dispatchEvent(new Event('change',{bubbles:true}));}})()`).catch(() => {});
+        await wc.executeJavaScript(PAGE_SCRIPT + `;document.getElementById('goBtn').click()`);
+        return step('started');
+      }
       if (!fs.existsSync(video)) return finish(false, 'test video not found: ' + video);
       await wc.executeJavaScript(`(()=>{const s=document.getElementById('len'); if(s){s.value='auto'; s.dispatchEvent(new Event('change',{bubbles:true}));}})()`).catch(() => {});
       wc.debugger.attach('1.3');

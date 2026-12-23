@@ -133,6 +133,35 @@ const zone = $('zone'), drop = $('drop');
 zone.onclick = () => $('file').click();
 zone.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('file').click(); } };
 $('file').onchange = (e) => e.target.files[0] && pickFile(e.target.files[0]);
+
+/* ---------- paste a link (desktop app: downloads with yt-dlp on this computer) ---------- */
+(() => {
+  const D = window.clipmintDesktop, row = $('linkRow'); if (!row) return;
+  const msg = $('linkMsg'), txt = $('linkTxt'), bar = $('linkBar');
+  const show = (t, p, err) => { msg.hidden = false; msg.classList.toggle('err', !!err); txt.textContent = t; if (p != null) bar.style.width = Math.round(p * 100) + '%'; $('linkCancel').hidden = !!err || p === 1; };
+  if (!D || !D.links) {
+    row.classList.add('off');
+    $('linkNote').innerHTML = '';
+    $('linkNote').append('Pasting links works in the ', Object.assign(el('a', '', 'Clipmint desktop app'), { href: 'https://github.com/bennettc1213/clipmint-app#get-clipmint', target: '_blank', rel: 'noopener' }), '. Here, drop the video file instead.');
+    $('linkGo').onclick = () => show('Links need the desktop app (browsers can’t download from YouTube or Twitch). Drop the video file here instead.', 0, true);
+    return;
+  }
+  let busy = false;
+  D.onLinkProgress(({ msg: m, p }) => { if (busy) show(m, p); });
+  const go = async () => {
+    const url = $('linkUrl').value.trim();
+    if (!url) { $('linkUrl').focus(); return; }
+    if (busy) return; busy = true; $('linkGo').disabled = true;
+    show('Starting…', 0);
+    const r = await D.fetchLink(url, $('linkQ').value);
+    busy = false; $('linkGo').disabled = false;
+    if (r.ok) { show(`Ready: ${r.title || 'video'} — press Get clips`, 1); $('linkUrl').value = ''; window.CM?.toast('Video downloaded', 'ok'); }
+    else show(r.error, null, true);
+  };
+  $('linkGo').onclick = go;
+  $('linkUrl').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } };
+  $('linkCancel').onclick = () => D.cancelLink();
+})();
 ['dragenter', 'dragover'].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add('over'); }));
 ['dragleave', 'drop'].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.remove('over'); }));
 drop.addEventListener('drop', (e) => { const f = e.dataTransfer.files[0]; if (f) pickFile(f); });

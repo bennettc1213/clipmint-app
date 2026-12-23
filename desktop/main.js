@@ -1,9 +1,10 @@
 // Clipmint desktop: serves the web app from a private local server and opens it in its own window.
-const { app, BrowserWindow, shell, net } = require('electron');
+const { app, BrowserWindow, shell, net, ipcMain } = require('electron');
+const links = require('./linkfetch');
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
-const SMOKE = !!process.env.CLIPMINT_SMOKE;
+const SMOKE = !!(process.env.CLIPMINT_SMOKE || process.env.CLIPMINT_SMOKE_LINK);
 // Computers without a usable GPU (VMs, some Linux setups) fall back to software WebGL instead of hanging on face tracking.
 app.commandLine.appendSwitch('enable-unsafe-swiftshader');
 if (SMOKE) { app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required'); app.commandLine.appendSwitch('no-sandbox'); }
@@ -73,7 +74,7 @@ async function checkForUpdate(win) {
 async function createWindow() {
   const port = await serve();
   const win = new BrowserWindow({ width: 1440, height: 900, minWidth: 900, minHeight: 600, title: 'Clipmint', backgroundColor: '#f6f6f3',
-    icon: path.join(__dirname, 'build', 'icon.png'), autoHideMenuBar: true, webPreferences: { contextIsolation: true, sandbox: true } });
+    icon: path.join(__dirname, 'build', 'icon.png'), autoHideMenuBar: true, webPreferences: { contextIsolation: true, sandbox: true, preload: path.join(__dirname, 'preload.js') } });
   // links (API key pages, GitHub) open in the normal browser
   win.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: 'deny' }; });
   win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith(`http://127.0.0.1:${port}`)) { e.preventDefault(); shell.openExternal(url); } });
@@ -84,6 +85,30 @@ async function createWindow() {
     const iv = setInterval(() => (win.isDestroyed() ? clearInterval(iv) : checkForUpdate(win)), 6 * 3600 * 1000);
   }
 }
+
+/* ---------- links: download with yt-dlp, then hand the file to the page as if the user picked it ---------- */
+async function giveFileToPage(wc, file) {
+  const dbg = wc.debugger;
+  const was = dbg.isAttached();
+  if (!was) dbg.attach('1.3');
+  try {
+    const { root } = await dbg.sendCommand('DOM.getDocument', {});
+    const { nodeId } = await dbg.sendCommand('DOM.querySelector', { nodeId: root.nodeId, selector: '#file' });
+    await dbg.sendCommand('DOM.setFileInputFiles', { nodeId, files: [file] });
+  } finally { if (!was) try { dbg.detach(); } catch {} }
+}
+ipcMain.handle('cm:fetchLink', async (e, { url, quality }) => {
+  const wc = e.sender;
+  const say = (msg, p) => { if (!wc.isDestroyed()) wc.send('cm:linkProgress', { msg, p }); };
+  try {
+    const { file, title } = await links.fetchLink(url, quality, say);
+    say('Downloaded · loading video…', 1);
+    await giveFileToPage(wc, file);
+    return { ok: true, title, file };
+  } catch (err) { return { ok: false, error: String(err && err.message || err) }; }
+});
+ipcMain.handle('cm:cancelLink', () => { links.cancel(); return true; });
+ipcMain.handle('cm:openDownloads', () => { require('fs').mkdirSync(links.DL(), { recursive: true }); return shell.openPath(links.DL()); });
 
 app.whenReady().then(createWindow);
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });

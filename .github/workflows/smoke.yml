@@ -21,10 +21,16 @@ jobs:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 35
+    continue-on-error: ${{ matrix.allowfail || false }}
     strategy:
       fail-fast: false
       matrix:
         include:
+          - { name: 'Windows x64 · paste a link',  os: windows-latest, file: Clipmint-Windows-x64.exe,    kind: nsis,     link: 'https://github.com/bennettc1213/clipmint-app/raw/main/tests/fixture.mp4' }
+          - { name: 'macOS · paste a link',        os: macos-15-intel, file: Clipmint-macOS.dmg,          kind: dmg,      link: 'https://github.com/bennettc1213/clipmint-app/raw/main/tests/fixture.mp4' }
+          - { name: 'Linux · paste a link',        os: ubuntu-latest,  file: Clipmint-Linux-x64.AppImage, kind: appimage, link: 'https://github.com/bennettc1213/clipmint-app/raw/main/tests/fixture.mp4' }
+          - { name: 'Windows · YouTube link 1080p', os: windows-latest, file: Clipmint-Windows-x64.exe,   kind: nsis,     link: 'https://www.youtube.com/watch?v=jNQXAC9IVRw', yt1080: true, allowfail: true }
+          - { name: 'Linux · YouTube link 1080p',  os: ubuntu-latest,  file: Clipmint-Linux-x64.AppImage, kind: appimage, link: 'https://www.youtube.com/watch?v=jNQXAC9IVRw', yt1080: true, allowfail: true }
           - { name: 'Windows x64 · installer',   os: windows-latest,   file: Clipmint-Windows-x64.exe,      kind: nsis }
           - { name: 'Windows x64 · portable',    os: windows-latest,   file: Clipmint-Windows-Portable.exe, kind: portable }
           - { name: 'Windows ARM64 · installer', os: windows-11-arm,   file: Clipmint-Windows-arm64.exe,    kind: nsis }
@@ -91,7 +97,8 @@ jobs:
       - name: Run a full clip job inside the app
         shell: bash
         env:
-          CLIPMINT_SMOKE: ${{ github.workspace }}/tests/${{ matrix.video || (matrix.long && 'long.mp4') || 'fixture.mp4' }}
+          CLIPMINT_SMOKE: ${{ !matrix.link && format('{0}/tests/{1}', github.workspace, matrix.video || (matrix.long && 'long.mp4') || 'fixture.mp4') || '' }}
+          CLIPMINT_SMOKE_LINK: ${{ matrix.link || '' }}
           CLIPMINT_SMOKE_OUT: ${{ runner.temp }}/smoke-result.json
           APPIMAGE_EXTRACT_AND_RUN: '1'
         run: |
@@ -107,6 +114,19 @@ jobs:
           cat "$CLIPMINT_SMOKE_OUT"
           node -e "const r=require(process.argv[1]); console.log((r.ok?'PASS':'FAIL')+' · '+r.platform+'/'+r.arch+' · '+r.why+' · '+Math.round(r.seconds)+'s'); if(!r.ok){console.log('::error::'+r.why); process.exit(1)}" "$CLIPMINT_SMOKE_OUT"
 
+      - name: Check a 1080p YouTube download with the tools the app installed
+        if: matrix.yt1080
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            Windows) T="$APPDATA/Clipmint/tools"; Y="$T/yt-dlp.exe"; F="$T/ffmpeg.exe" ;;
+            macOS)   T="$HOME/Library/Application Support/Clipmint/tools"; Y="$T/yt-dlp"; F="$T/ffmpeg" ;;
+            *)       T="$HOME/.config/Clipmint/tools"; Y="$T/yt-dlp"; F="$T/ffmpeg" ;;
+          esac
+          ls -la "$T"
+          "$Y" --ffmpeg-location "$F" -S 'res:1080,vcodec:avc1,acodec:m4a' -f 'bv*[height<=1080]+ba/b' --merge-output-format mp4 --download-sections '*0-15' -o hd.mp4 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'
+          "$F" -hide_banner -i hd.mp4 2>&1 | grep -E 'Stream' || true
+          "$F" -hide_banner -i hd.mp4 2>&1 | grep -q '1920x1080' && echo "PASS 1080p download" || { echo "::error::not 1080p"; exit 1; }
       - if: always()
         uses: actions/upload-artifact@v4
         with:

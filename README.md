@@ -33,6 +33,7 @@ All versions: [Releases page](https://github.com/bennettc1213/clipmint-app/relea
 
 ## What it does
 
+- **Paste a YouTube or Twitch link** (desktop app): picks 720p, 1080p or the best quality and downloads it on your computer with [yt-dlp](https://github.com/yt-dlp/yt-dlp) and ffmpeg, which the app fetches from their official releases the first time and keeps updated. Only use videos you own or have permission to clip. Downloads are kept in the app's data folder for 3 days.
 - **Fix any mis-transcribed word**: open a clip → *Captions* → type the right word, or double-click a caption on the video (✎ *Edit text*). One click fixes the same mistake in every clip, and fixes are saved.
 
 - **Finds the best moments** — transcribes the whole video, then picks standalone clips that start on a hook and end on a payoff.
