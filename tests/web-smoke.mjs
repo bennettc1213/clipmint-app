@@ -15,10 +15,14 @@ try {
   await page.goto(url, { waitUntil: 'load' });
   console.log(T(), 'loaded', await page.title());
   if (await page.$('#len')) await page.selectOption('#len', 'auto').catch(() => {});
+  if (process.env.CLIPMINT_ASR) await page.selectOption('#asrQ', process.env.CLIPMINT_ASR);
   await page.setInputFiles('#file', video);
   await page.click('#goBtn');
   await page.waitForFunction(() => !document.getElementById('results').hidden && document.querySelectorAll('.clip').length > 0, null, { timeout: 15 * 60e3, polling: 1000 });
   console.log(T(), 'clips:', await page.$$eval('.clip', (c) => c.length));
+  const model = await page.textContent('#st-model');
+  console.log(T(), 'speech model:', model);
+  if (process.env.CLIPMINT_EXPECT_MODEL && !model.includes(process.env.CLIPMINT_EXPECT_MODEL)) throw new Error('expected speech model ' + process.env.CLIPMINT_EXPECT_MODEL + ', got: ' + model);
   await page.click('.clip .thumb');
   await page.waitForSelector('#eExport', { state: 'visible', timeout: 30e3 });
   await page.waitForTimeout(2000);

@@ -321,14 +321,15 @@ function findSilences(a) {
 let worker = null;
 function transcribe(audio) {
   return new Promise((res, rej) => {
-    stage('model', 'on', 'first run downloads ~45 MB');
+    stage('model', 'on', { fast: 'built in', accurate: 'first run downloads ~80 MB', best: 'first run downloads ~250 MB' }[asrQuality()]);
     worker = worker || new Worker(new URL('worker.js', location.href), { type: 'module' });
     const loads = {};
     const t0 = performance.now();
     worker.onmessage = (e) => {
       const d = e.data;
       if (d.type === 'load') { loads[d.file] = d.progress; const avg = Object.values(loads).reduce((a, b) => a + b, 0) / Math.max(1, Object.keys(loads).length); stage('model', 'on', `${avg.toFixed(0)}%`); }
-      else if (d.type === 'ready') { stage('model', 'ok'); stage('asr', 'on', 'starting…'); }
+      else if (d.type === 'ready') { stage('model', 'ok', (d.model || '').replace('Xenova/whisper-', 'whisper ')); stage('asr', 'on', 'starting…'); }
+      else if (d.type === 'note') toast(d.message, 'warn');
       else if (d.type === 'progress') {
         const pct = d.done * 100, el2 = (performance.now() - t0) / 1000, eta = d.done > 0.02 ? el2 / d.done - el2 : 0;
         $('st-asr').querySelector('.bar i').style.width = pct + '%';
@@ -338,7 +339,7 @@ function transcribe(audio) {
     };
     worker.onerror = (e) => rej(new Error(e.message || 'Speech model failed to start'));
     const lang = $('lang').value;
-    worker.postMessage({ type: 'transcribe', audio, language: lang }, [audio.buffer]);
+    worker.postMessage({ type: 'transcribe', audio, language: lang, quality: asrQuality() }, [audio.buffer]);
   });
 }
 
@@ -1357,7 +1358,10 @@ addEventListener('claude:export', (e) => e.detail.setRows?.('#grid', S.clips.map
 const toast = (m, k) => window.CM?.toast(m, k);
 
 /* ---------- transcript cache (IndexedDB): reopen the same video instantly ---------- */
-function cacheKey(f) { return `t2|${f.name}|${f.size}|${f.lastModified}`; }
+function cacheKey(f) { return `t2|${asrQuality()}|${f.name}|${f.size}|${f.lastModified}`; }
+// speech model choice; inside Claude only the built-in model can load (no outside downloads there)
+if (window.claude && $('asrQ')) $('asrQ').closest('label').hidden = true; // only the built-in model works inside Claude
+function asrQuality() { const v = $('asrQ')?.value || 'accurate'; return window.claude ? 'fast' : v; }
 function idb() {
   return new Promise((res) => {
     try { const r = indexedDB.open('clipmint', 1); r.onupgradeneeded = () => r.result.createObjectStore('t'); r.onsuccess = () => res(r.result); r.onerror = () => res(null); }

@@ -145,7 +145,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: 'Chrome / Edge (Chromium)', engine: chromium, os: ubuntu-latest }
+          - { name: 'Chrome / Edge (Chromium)', engine: chromium, os: ubuntu-latest, expect: 'base' }
+          - { name: 'Chrome · Best speech model', engine: chromium, os: ubuntu-latest, asr: best, expect: 'small' }
           - { name: 'Firefox',                  engine: firefox,  os: ubuntu-latest }
           - { name: 'Safari (WebKit, macOS)',   engine: webkit,   os: macos-latest }
           - { name: 'iPhone 14 (WebKit)',       engine: webkit,   os: macos-latest, device: 'iPhone 14' }
@@ -179,7 +180,7 @@ jobs:
           ffmpeg -v error -y -t 900 -i tests/long.mp4 -c copy -movflags frag_keyframe+empty_moov tests/frag.mp4
           ls -la tests/long.mp4 tests/long.mkv tests/frag.mp4
       - name: Load video, transcribe, find clips, export
-        run: CLIPMINT_VIDEO=tests/${{ matrix.video || (matrix.long && 'long.mp4') || 'fixture.mp4' }} node tests/web-smoke.mjs http://localhost:8080/index.html ${{ matrix.engine }} "${{ matrix.device }}"
+        run: CLIPMINT_ASR=${{ matrix.asr || '' }} CLIPMINT_EXPECT_MODEL=${{ matrix.expect || '' }} CLIPMINT_VIDEO=tests/${{ matrix.video || (matrix.long && 'long.mp4') || 'fixture.mp4' }} node tests/web-smoke.mjs http://localhost:8080/index.html ${{ matrix.engine }} "${{ matrix.device }}"
       - if: always()
         uses: actions/upload-artifact@v4
         with:

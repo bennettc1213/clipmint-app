@@ -24,18 +24,30 @@ env.fetch = async (url, opts) => {
   return baseFetch(url, opts);
 };
 
-let asr = null;
-
-async function load() {
-  if (asr) return asr;
-  asr = await pipeline('automatic-speech-recognition', 'Xenova/whisper-tiny', {
-    device: 'wasm',
-    dtype: 'q8',
-    progress_callback: (p) => {
-      if (p.status === 'progress') self.postMessage({ type: 'load', file: p.file, progress: p.progress });
-    },
-  });
-  return asr;
+let asr = null, asrKey = '';
+// Fast = built-in whisper-tiny. Accurate/Best download a bigger model once from Hugging Face and keep it cached.
+const MODELS = { accurate: 'Xenova/whisper-base', best: 'Xenova/whisper-small' };
+async function load(quality = 'fast', language = 'english') {
+  const en = language === 'english';
+  let id = 'Xenova/whisper-tiny', remote = false;
+  if (MODELS[quality]) { id = MODELS[quality] + (en ? '.en' : ''); remote = true; }
+  if (asr && asrKey === id) return { asr, id };
+  const progress_callback = (p) => { if (p.status === 'progress') self.postMessage({ type: 'load', file: p.file, progress: p.progress }); };
+  if (remote) {
+    try {
+      env.allowRemoteModels = true; env.useBrowserCache = true;
+      asr = await pipeline('automatic-speech-recognition', id, { device: 'wasm', dtype: 'q8', progress_callback });
+      asrKey = id;
+      return { asr, id };
+    } catch (e) {
+      self.postMessage({ type: 'note', message: `Couldn't download the ${quality} speech model (${String(e.message || e).slice(0, 80)}). Using the built-in fast model.` });
+    } finally { env.allowRemoteModels = false; env.useBrowserCache = false; }
+    id = 'Xenova/whisper-tiny';
+    if (asr && asrKey === id) return { asr, id };
+  }
+  asr = await pipeline('automatic-speech-recognition', id, { device: 'wasm', dtype: 'q8', progress_callback });
+  asrKey = id;
+  return { asr, id };
 }
 
 /* ---------- speech activity (20 ms frames) ---------- */
@@ -139,11 +151,11 @@ function clean(segments, vo) {
   return out.map((sg) => ({ ...sg, words: toWords(sg.text, sg.s, sg.e, vo) }));
 }
 self.onmessage = async (ev) => {
-  const { type, audio, language } = ev.data;
+  const { type, audio, language, quality } = ev.data;
   if (type !== 'transcribe') return;
   try {
-    const model = await load();
-    self.postMessage({ type: 'ready' });
+    const { asr: model, id } = await load(quality, language);
+    self.postMessage({ type: 'ready', model: id });
     const vo = voicing(audio), chunks = speechChunks(vo);
     const totalFrames = chunks.reduce((a, [x, y]) => a + (y - x), 0) || 1;
     let doneFrames = 0;
@@ -151,7 +163,8 @@ self.onmessage = async (ev) => {
     for (const [f0, f1] of chunks) {
       const slice = audio.subarray(f0 * FR, Math.min(audio.length, f1 * FR)), t0 = f0 / 50;
       const opts = { return_timestamps: true, task: 'transcribe' };
-      if (language && language !== 'auto') opts.language = language;
+      if (language && language !== 'auto' && !/\.en$/.test(id)) opts.language = language;
+      if (/\.en$/.test(id)) delete opts.task;
       const out = await model(slice, opts);
       const cks = out.chunks && out.chunks.length ? out.chunks : [{ text: out.text, timestamp: [0, slice.length / SR] }];
       const fresh = [];
