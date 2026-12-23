@@ -216,6 +216,7 @@ async function run() {
       } else {
         stage('audio', 'on');
         const audio = await decodeAudio(S.file);
+        if (!isFinite(S.duration) || !S.duration) S.duration = audio.length / 16000; // recordings that don't store their length
         S.silences = findSilences(audio);
         stage('audio', 'ok', fmt(audio.length / 16000));
         S.segments = await transcribe(audio);
@@ -258,23 +259,20 @@ function loadMedia() {
 }
 
 async function decodeAudio(file) {
-  const GB = 1073741824, big = file.size > 350 * 1048576 || (S.duration || 0) > 1200;
-  const mp4 = window.LongAudio && await LongAudio.isMp4(file).catch(() => false);
-  if (big && mp4) {
-    try { return await LongAudio.decode(file, (p) => stage('audio', 'on', `reading audio ${Math.round(p * 100)}%`)); }
-    catch (e) {
-      if (/no audio track/.test(e.message)) throw e;
-      console.warn('long-audio reader:', e);
-      if (e.message === 'fragmented' && file.size > 1.2 * GB) throw new Error('This MP4 is a fragmented recording (common with OBS), which is too large to read in one go. In OBS use File → Remux Recordings, or run: ffmpeg -i in.mp4 -c copy out.mp4 — then upload the new file.');
-    }
-  }
-  if (file.size > 1.2 * GB) throw new Error(`This file is ${(file.size / GB).toFixed(1)} GB. Files this large need to be MP4 or MOV. If it is MKV, FLV or TS, convert it without re-encoding: in OBS use File → Remux Recordings, or run: ffmpeg -i in.mkv -c copy out.mp4`);
+  const big = file.size > 350 * 1048576 || (S.duration || 0) > 1200;
+  const progress = (p, left) => stage('audio', 'on', `reading audio ${Math.round(p * 100)}%` + (left != null ? ` · about ${Math.max(1, Math.round(left / 60))} min left` : ''));
+  const streamed = async () => (await LongAudio.decode(file, progress, { url: S.url, duration: S.duration })).audio;
+  // long or large files: never load the whole file into memory (MP4, MKV, or any format the player opens)
+  if (big && window.LongAudio) return await streamed();
   let buf;
-  try { buf = await file.arrayBuffer(); } catch { throw new Error('Not enough memory to read this file. Try an MP4 version of it.'); }
+  try { buf = await file.arrayBuffer(); } catch { if (window.LongAudio) return await streamed(); throw new Error('Not enough memory to read this file.'); }
   const ac = new OfflineAudioContext(1, 1, 16000);
-  let ab;
-  try { ab = await ac.decodeAudioData(buf); } catch { throw new Error('Could not read the audio track. Try an MP4 with AAC audio.'); }
-  return ab.getChannelData(0);
+  try { return (await ac.decodeAudioData(buf)).getChannelData(0); }
+  catch {
+    buf = null;
+    if (window.LongAudio) return await streamed();
+    throw new Error('Could not read the audio track. Try an MP4 with AAC audio.');
+  }
 }
 
 // silent stretches (for jump cuts), from 50 ms loudness frames
