@@ -27,6 +27,8 @@
 | **iPhone / iPad** | [Web app](https://bennettc1213.github.io/clipmint-app/) in Safari → Share → Add to Home Screen |
 | **Anything with a browser, offline** | [⬇ Clipmint-Web.zip](https://github.com/bennettc1213/clipmint-app/releases/latest/download/Clipmint-Web.zip) (run locally, see below) |
 
+The desktop app checks for new versions when it opens and shows an **Update available** button that downloads the right file for your computer.
+
 All versions: [Releases page](https://github.com/bennettc1213/clipmint-app/releases)
 
 ## What it does

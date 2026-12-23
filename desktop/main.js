@@ -1,5 +1,5 @@
 // Clipmint desktop: serves the web app from a private local server and opens it in its own window.
-const { app, BrowserWindow, shell } = require('electron');
+const { app, BrowserWindow, shell, net } = require('electron');
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -29,6 +29,47 @@ function serve() {
   });
 }
 
+/* ---------- update check: tell the user when a newer version is on GitHub ---------- */
+const REPO = 'bennettc1213/clipmint-app';
+const newer = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
+function downloadName() {
+  const arm = process.arch === 'arm64';
+  if (process.platform === 'win32') return process.env.PORTABLE_EXECUTABLE_FILE ? 'Clipmint-Windows-Portable.exe' : arm ? 'Clipmint-Windows-arm64.exe' : 'Clipmint-Windows-x64.exe';
+  if (process.platform === 'darwin') return 'Clipmint-macOS.dmg';
+  if (process.env.APPIMAGE) return arm ? 'Clipmint-Linux-arm64.AppImage' : 'Clipmint-Linux-x64.AppImage';
+  return arm ? 'Clipmint-Linux-arm64.AppImage' : 'Clipmint-Linux-x64.deb';
+}
+let shownVersion = null;
+async function checkForUpdate(win) {
+  if (process.env.CLIPMINT_UPDATE_PROBE) console.log('UPDATE CHECK START');
+  try {
+    const res = await net.fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'Clipmint' } });
+    if (process.env.CLIPMINT_UPDATE_PROBE) console.log('UPDATE CHECK STATUS', res.status);
+    if (!res.ok) return;
+    const rel = await res.json();
+    const latest = String(rel.tag_name || '').replace(/^v/, ''), current = process.env.CLIPMINT_FAKE_VERSION || app.getVersion();
+    if (!/^\d+\.\d+\.\d+$/.test(latest) || !newer(latest, current) || shownVersion === latest || win.isDestroyed()) return;
+    shownVersion = latest;
+    const info = { latest, current, url: `https://github.com/${REPO}/releases/latest/download/${downloadName()}`, notes: rel.html_url || `https://github.com/${REPO}/releases/latest` };
+    await win.webContents.executeJavaScript(`(() => {
+      const i = ${JSON.stringify(info)};
+      document.getElementById('cmUpdate')?.remove();
+      const d = document.createElement('div'); d.id = 'cmUpdate';
+      d.setAttribute('role', 'status');
+      d.style.cssText = 'position:fixed;right:18px;bottom:18px;z-index:99999;display:flex;gap:10px;align-items:center;padding:12px 14px 12px 16px;border-radius:14px;background:#10231b;color:#fff;font:500 14px/1.3 Inter,system-ui,sans-serif;box-shadow:0 12px 40px #0004;max-width:min(460px,calc(100vw - 36px))';
+      const t = document.createElement('span'); t.textContent = 'Clipmint ' + i.latest + ' is available (you have ' + i.current + ').';
+      const a = document.createElement('a'); a.href = i.url; a.target = '_blank'; a.textContent = 'Download update';
+      a.style.cssText = 'background:#3ddc97;color:#062;padding:7px 12px;border-radius:999px;text-decoration:none;font-weight:600;white-space:nowrap';
+      const n = document.createElement('a'); n.href = i.notes; n.target = '_blank'; n.textContent = "What's new"; n.style.cssText = 'color:#bfe;white-space:nowrap';
+      const x = document.createElement('button'); x.textContent = '✕'; x.setAttribute('aria-label', 'Dismiss');
+      x.style.cssText = 'background:none;border:0;color:#fff9;font-size:15px;cursor:pointer;padding:4px;min-height:0;width:auto';
+      x.onclick = () => d.remove();
+      d.append(t, a, n, x); document.body.append(d);
+    })()`);
+    if (process.env.CLIPMINT_UPDATE_PROBE) { console.log('UPDATE BANNER:', await win.webContents.executeJavaScript(`document.getElementById('cmUpdate').innerText + ' | ' + document.querySelector('#cmUpdate a').href`)); app.exit(0); }
+  } catch (e) { if (process.env.CLIPMINT_UPDATE_PROBE) console.log('UPDATE CHECK FAILED:', e.message); }
+}
+
 async function createWindow() {
   const port = await serve();
   const win = new BrowserWindow({ width: 1440, height: 900, minWidth: 900, minHeight: 600, title: 'Clipmint', backgroundColor: '#f6f6f3',
@@ -38,6 +79,10 @@ async function createWindow() {
   win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith(`http://127.0.0.1:${port}`)) { e.preventDefault(); shell.openExternal(url); } });
   if (SMOKE) require('./smoke')(win);
   win.loadURL(`http://127.0.0.1:${port}/index.html`);
+  if (!SMOKE) {
+    win.webContents.on('did-finish-load', () => setTimeout(() => checkForUpdate(win), 3000));
+    const iv = setInterval(() => (win.isDestroyed() ? clearInterval(iv) : checkForUpdate(win)), 6 * 3600 * 1000);
+  }
 }
 
 app.whenReady().then(createWindow);
