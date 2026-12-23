@@ -36,6 +36,8 @@ jobs:
           if-no-files-found: warn
   release:
     needs: desktop
+    # GitHub's Mac machines are sometimes unavailable; still release Windows/Linux and keep the last Mac build
+    if: always()
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -56,7 +58,11 @@ jobs:
           cp dl/*-win-x64.exe            rel/Clipmint-Windows-x64.exe
           cp dl/*-win-arm64.exe          rel/Clipmint-Windows-arm64.exe
           cp dl/*-windows-portable.exe   rel/Clipmint-Windows-Portable.exe
-          cp dl/*-mac-universal.dmg      rel/Clipmint-macOS.dmg
+          if ls dl/*-mac-universal.dmg >/dev/null 2>&1; then cp dl/*-mac-universal.dmg rel/Clipmint-macOS.dmg
+          else
+            echo "::warning::No macOS build this time (GitHub Mac runners unavailable) — re-publishing the previous Mac version"
+            curl -fL --retry 3 -o rel/Clipmint-macOS.dmg https://github.com/${{ github.repository }}/releases/latest/download/Clipmint-macOS.dmg
+          fi
           cp dl/*-linux-x86_64.AppImage  rel/Clipmint-Linux-x64.AppImage
           cp dl/*-linux-arm64.AppImage   rel/Clipmint-Linux-arm64.AppImage
           cp dl/*-linux-amd64.deb        rel/Clipmint-Linux-x64.deb
