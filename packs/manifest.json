@@ -1,0 +1,39 @@
+{
+ "models/Xenova/whisper-tiny/onnx/decoder_model_merged_quantized.onnx": {
+  "size": 30727765,
+  "parts": [
+   "packs/models_Xenova_whisper-tiny_onnx_decoder_model_merged_quantized.onnx.part0.txt",
+   "packs/models_Xenova_whisper-tiny_onnx_decoder_model_merged_quantized.onnx.part1.txt"
+  ]
+ },
+ "models/Xenova/whisper-tiny/onnx/encoder_model_quantized.onnx": {
+  "size": 10124910,
+  "parts": [
+   "packs/models_Xenova_whisper-tiny_onnx_encoder_model_quantized.onnx.part0.txt"
+  ]
+ },
+ "face/face_detection_full.binarypb": {
+  "size": 207,
+  "parts": [
+   "packs/face_face_detection_full.binarypb.part0.txt"
+  ]
+ },
+ "face/face_detection_full_range_sparse.tflite": {
+  "size": 680736,
+  "parts": [
+   "packs/face_face_detection_full_range_sparse.tflite.part0.txt"
+  ]
+ },
+ "face/face_detection_short.binarypb": {
+  "size": 208,
+  "parts": [
+   "packs/face_face_detection_short.binarypb.part0.txt"
+  ]
+ },
+ "face/face_detection_short_range.tflite": {
+  "size": 229032,
+  "parts": [
+   "packs/face_face_detection_short_range.tflite.part0.txt"
+  ]
+ }
+}
