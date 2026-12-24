@@ -1,7 +1,7 @@
 {
   "name": "clipmint",
   "productName": "Clipmint",
-  "version": "1.9.0",
+  "version": "1.9.1",
   "description": "Free AI video clipper: long video in, captioned vertical clips out.",
   "author": "Bennett Church (BencStudio)",
   "license": "MIT",
@@ -55,7 +55,11 @@
     },
     "nsis": {
       "oneClick": false,
-      "allowToChangeInstallationDirectory": true
+      "allowToChangeInstallationDirectory": true,
+      "runAfterFinish": false,
+      "createDesktopShortcut": "always",
+      "createStartMenuShortcut": true,
+      "shortcutName": "Clipmint"
     },
     "portable": {
       "artifactName": "Clipmint-${version}-windows-portable.${ext}"

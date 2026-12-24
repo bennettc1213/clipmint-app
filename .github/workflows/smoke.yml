@@ -60,6 +60,10 @@ jobs:
               powershell -NoProfile -Command "Start-Process -Wait -FilePath '.\\${{ matrix.file }}' -ArgumentList '/S'"
               EXE=""
               for c in "$LOCALAPPDATA/Programs/Clipmint/Clipmint.exe" "$LOCALAPPDATA/Programs/clipmint/Clipmint.exe" "$PROGRAMFILES/Clipmint/Clipmint.exe"; do [ -f "$c" ] && EXE="$c" && break; done
+              # the shortcuts people launch it from must exist and point at the app
+              for L in "$APPDATA/Microsoft/Windows/Start Menu/Programs/Clipmint.lnk" "$USERPROFILE/Desktop/Clipmint.lnk"; do
+                if [ -f "$L" ]; then echo "shortcut ok: $L"; powershell -NoProfile -Command "(New-Object -ComObject WScript.Shell).CreateShortcut('$(cygpath -w "$L")').TargetPath"; else echo "::error::missing shortcut: $L"; ls "$APPDATA/Microsoft/Windows/Start Menu/Programs/" "$USERPROFILE/Desktop" || true; exit 1; fi
+              done
               [ -n "$EXE" ] || { echo "Searching…"; find "$LOCALAPPDATA/Programs" "$PROGRAMFILES" -maxdepth 3 -iname 'Clipmint.exe' 2>/dev/null; EXE=$(find "$LOCALAPPDATA/Programs" "$PROGRAMFILES" -maxdepth 3 -iname 'Clipmint.exe' 2>/dev/null | head -1); }
               ;;
             portable) EXE="$PWD/${{ matrix.file }}" ;;
