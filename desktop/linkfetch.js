@@ -51,11 +51,15 @@ async function ensureTools(say) {
   }
   if (!fs.existsSync(ffmpeg)) {
     say('Getting ffmpeg for 1080p (first time only)…', 0.3);
-    const rel = await (await net.fetch('https://api.github.com/repos/eugeneware/ffmpeg-static/releases/latest', { headers: { 'User-Agent': 'Clipmint', Accept: 'application/vnd.github+json' } })).json();
-    const asset = (rel.assets || []).find((a) => a.name === ffmpegAsset());
-    if (!asset) throw new Error('No ffmpeg build found for this computer (' + ffmpegAsset() + ').');
+    // pinned release with stable file names (no GitHub API call, so no rate limits); newer tag tried first
+    let url = null;
+    for (const tag of ['b6.1.1', 'b6.0']) {
+      const u = `https://github.com/eugeneware/ffmpeg-static/releases/download/${tag}/${ffmpegAsset()}`;
+      try { const h = await net.fetch(u, { method: 'HEAD', redirect: 'follow' }); if (h.ok) { url = u; break; } } catch {}
+    }
+    if (!url) throw new Error('Could not reach the ffmpeg download (' + ffmpegAsset() + '). Check your internet connection and try again.');
     const gz = ffmpeg + '.gz';
-    await download(asset.browser_download_url, gz, (p) => say('Getting ffmpeg…', 0.3 + p * 0.7));
+    await download(url, gz, (p) => say('Getting ffmpeg…', 0.3 + p * 0.7));
     await new Promise((res, rej) => fs.createReadStream(gz).pipe(zlib.createGunzip()).pipe(fs.createWriteStream(ffmpeg)).on('finish', res).on('error', rej));
     fs.unlinkSync(gz);
     if (process.platform !== 'win32') fs.chmodSync(ffmpeg, 0o755);
