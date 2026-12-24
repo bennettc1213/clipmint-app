@@ -103,4 +103,10 @@ Pushing a tag like `v1.0.1` builds the Windows, macOS and Linux apps on GitHub A
 
 Made by [BencStudio](https://www.youtube.com/@BencStudio). Built with Claude. Third-party components and their licenses are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
+## Optional: ClipMint Studio (`studio/`)
+
+For creators who want a local Python + FFmpeg/`libass` companion with **Google Antigravity** support (`agy` CLI / SDK / Handoff JSON + FastMCP server & `SKILL.md`), **Google Colab T4 GPU NVENC rendering** (via `colab` CLI), and expanded editing controls (plain-English prompt parsing, 2-pass `loudnorm`, mid/side voice boost, action zooms, Hinglish/RTL captions, multi-provider AI fallback, style matching, channel profiles, and post calendar), see [`studio/README.md`](studio/README.md).
+
+The existing browser/PWA (`web/`) and Electron desktop app (`desktop/`) remain completely unchanged.
+
 MIT License.

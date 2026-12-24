@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<script>
+try {
+  const saved = localStorage.getItem("cm-color-scheme");
+  if (saved === "light" || saved === "dark") {
+    document.querySelector('meta[name="color-scheme"]').content = saved;
+  }
+} catch {}
+</script>
+<title>ClipMint Studio — AI Clipper · Antigravity · Colab T4</title>
+<link rel="icon" href="icons/favicon-32.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@300;400;500;600;700&family=Inter:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="css/studio.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <button type="button" class="brand" id="brandHome" aria-label="ClipMint Studio home">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <span>clipmint<small>studio</small></span>
+    </button>
+
+    <nav class="mainnav" id="mainNav" aria-label="Workspace sections">
+      <button type="button" data-view="create" class="on">Create</button>
+      <button type="button" data-view="library">Library</button>
+      <button type="button" data-view="clips">Clips</button>
+      <button type="button" data-view="transcript">Transcript</button>
+      <button type="button" data-view="editor">Editor</button>
+      <button type="button" data-view="assets">Assets</button>
+      <button type="button" data-view="ai">Antigravity</button>
+      <button type="button" data-view="publish">Publish</button>
+      <button type="button" data-view="settings">Settings</button>
+    </nav>
+
+    <div class="topbar-right">
+      <button type="button" class="status-pill" id="computePill" title="Compute engine status">
+        <span class="dot"></span><span id="computePillTxt">Colab T4</span>
+      </button>
+      <button type="button" class="status-pill" id="aiPill" title="AI & Antigravity status">
+        <span class="dot ai"></span><span id="aiPillTxt">Antigravity</span>
+      </button>
+      <button type="button" class="icon-btn" id="themeToggle" aria-label="Toggle light or dark theme" title="Toggle theme">◐</button>
+      <button type="button" class="icon-btn" id="keysBtn" aria-label="Keyboard shortcuts" title="Shortcuts (?)">?</button>
+    </div>
+  </div>
+</header>
+
+<main id="appMain">
+  <section id="view-create" class="view"></section>
+  <section id="view-library" class="view" hidden></section>
+  <section id="view-clips" class="view" hidden></section>
+  <section id="view-transcript" class="view" hidden></section>
+  <section id="view-editor" class="view editor-view" hidden></section>
+  <section id="view-assets" class="view" hidden></section>
+  <section id="view-ai" class="view" hidden></section>
+  <section id="view-publish" class="view" hidden></section>
+  <section id="view-settings" class="view" hidden></section>
+</main>
+
+<!-- Floating live job toast/drawer when a background task is active -->
+<div id="liveJobBar" class="live-job-bar" hidden aria-live="polite">
+  <div class="ljb-info">
+    <strong id="ljbTitle">Working…</strong>
+    <span id="ljbMsg"></span>
+  </div>
+  <div class="ljb-bar"><i id="ljbFill"></i></div>
+  <div class="ljb-acts">
+    <span id="ljbPct">0%</span>
+    <button type="button" class="btn-xs" id="ljbPause">Pause</button>
+    <button type="button" class="btn-xs danger" id="ljbStop">Stop</button>
+  </div>
+</div>
+
+<!-- Native accessible dialogs -->
+<dialog id="dlgShortcuts" closedby="any" aria-labelledby="dlgShortcutsTitle">
+  <div class="dlg-head">
+    <h1 id="dlgShortcutsTitle">Keyboard shortcuts</h1>
+    <form method="dialog"><button class="icon-btn" aria-label="Close">✕</button></form>
+  </div>
+  <div class="dlg-body shortcuts-grid">
+    <div><kbd>Space</kbd> Play / pause preview</div>
+    <div><kbd>J</kbd> / <kbd>L</kbd> Seek −2s / +2s</div>
+    <div><kbd>←</kbd> / <kbd>→</kbd> Step 0.05s frame</div>
+    <div><kbd>S</kbd> Split piece at playhead</div>
+    <div><kbd>Del</kbd> Delete selected piece</div>
+    <div><kbd>I</kbd> / <kbd>O</kbd> Set clip start / end</div>
+    <div><kbd>Ctrl+Z</kbd> Undo timeline edit</div>
+    <div><kbd>Ctrl+Shift+Z</kbd> Redo timeline edit</div>
+    <div><kbd>Z</kbd> Add manual zoom at playhead</div>
+    <div><kbd>?</kbd> Show shortcuts</div>
+    <div><kbd>Esc</kbd> Close dialogs</div>
+  </div>
+</dialog>
+
+<dialog id="dlgQuickKey" closedby="any" aria-labelledby="dlgQuickKeyTitle">
+  <div class="dlg-head">
+    <h1 id="dlgQuickKeyTitle">Add spare API key &amp; continue</h1>
+    <form method="dialog"><button class="icon-btn" aria-label="Close">✕</button></form>
+  </div>
+  <div class="dlg-body stack">
+    <p class="muted">Paste any Gemini, Groq, OpenRouter, OpenAI, or Anthropic key. ClipMint detects the provider automatically from the key prefix and rotates keys cleanly.</p>
+    <label class="field">API Key
+      <input type="password" id="quickKeyInput" placeholder="AIza... / gsk_... / sk-or-... / sk-..." autofocus>
+    </label>
+    <div class="row-end">
+      <form method="dialog"><button type="submit">Cancel</button></form>
+      <button type="button" class="btn-go" id="quickKeySave">Add key</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="dlgColabAuth" closedby="any" aria-labelledby="dlgColabAuthTitle">
+  <div class="dlg-head">
+    <h1 id="dlgColabAuthTitle">Sign in to Google Colab CLI</h1>
+    <form method="dialog"><button class="icon-btn" aria-label="Close">✕</button></form>
+  </div>
+  <div class="dlg-body stack">
+    <p class="muted" id="colabAuthReason">Google Colab CLI needs a one-time terminal sign-in before provisioning a T4 GPU.</p>
+    <pre class="code-box" id="colabAuthCmds">colab sessions</pre>
+    <p class="muted">Or switch the render target to <strong>Local CPU / GPU</strong> right away and run without waiting.</p>
+    <div class="row-end">
+      <button type="button" id="colabRecheckBtn">Re-check auth</button>
+      <form method="dialog"><button type="submit" class="btn-go">Got it</button></form>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="dlgHandoff" closedby="any" aria-labelledby="dlgHandoffTitle">
+  <div class="dlg-head">
+    <h1 id="dlgHandoffTitle">Google Antigravity Handoff Bundle</h1>
+    <form method="dialog"><button class="icon-btn" aria-label="Close">✕</button></form>
+  </div>
+  <div class="dlg-body stack">
+    <p class="muted">Zero API keys needed: copy this prompt into Google Antigravity chat, then paste the JSON reply below to import ranked clips.</p>
+    <label class="field">1. Prompt bundle
+      <textarea id="handoffPromptOut" rows="6" readonly></textarea>
+    </label>
+    <button type="button" id="handoffCopyBtn">Copy prompt for Antigravity</button>
+    <label class="field">2. Paste Antigravity JSON response
+      <textarea id="handoffJsonIn" rows="6" placeholder='{"clips":[...]}'></textarea>
+    </label>
+    <div class="row-end">
+      <form method="dialog"><button type="submit">Close</button></form>
+      <button type="button" class="btn-go" id="handoffImportBtn">Import clips</button>
+    </div>
+  </div>
+</dialog>
+
+<div id="toasts" class="toasts" aria-live="polite"></div>
+
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
