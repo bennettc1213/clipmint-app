@@ -1406,6 +1406,13 @@ const nextFrame = () => new Promise((r) => vP.requestVideoFrameCallback ? vP.req
 async function exportClip(batch) {
   const c = S.current; if (!c || S.exporting) return null;
   stopPlay();
+  if (await hqSupported(c)) {
+    try { const r = await exportHQ(c, batch); if (r && r.aborted) return null; if (r) return r; }
+    catch (e) { console.warn('[clipmint] frame-perfect export failed, using real-time export:', e); S.exporting = false; S.offline = false; }
+  }
+  return exportRealtime(c, batch);
+}
+async function exportRealtime(c, batch) {
   if (!window.MediaRecorder || !pv.captureStream) { alertBox('Export needs a recent Chrome, Edge or Safari.'); return; }
   S.exporting = true;
   $('eExport').disabled = true; $('eBack').disabled = true;
@@ -1475,6 +1482,147 @@ async function exportClip(batch) {
   S.exporting = false; $('eExport').disabled = false; $('eBack').disabled = false;
   if (STANDALONE && downloads) { autoSave(lastName, lastBlob); }
   else if (!batch) window.CM?.toast(`Export ready · ${ext.toUpperCase()}`);
+  if (!batch) { const r = $('eExport').getBoundingClientRect(); window.CM?.sparks(r.left + r.width / 2, r.top + r.height / 2, 16, 60); }
+  renderAt(c.start);
+  return { blob: lastBlob, name: lastName };
+}
+
+/* ---------- frame-perfect export (WebCodecs): every frame rendered and encoded, never laggy ----------
+   Video: each output frame is drawn from an exact seek and encoded with H.264 at 10 Mbps, however long it takes.
+   Audio: one real-time pass through the same audio graph (voice, speed, cuts, music, sound effects), recorded,
+   then encoded and muxed into the same MP4. */
+const HQ = { fps: 30, bitrate: 10_000_000 };
+function exportSize(c) { return c.o.aspect === '9:16' ? [1080, 1920] : c.o.aspect === '1:1' ? [1080, 1080] : [1920, 1080]; }
+async function hqVideoConfig(c) {
+  if (!window.VideoEncoder || !window.Mp4Muxer || !window.AudioEncoder) return null;
+  const [w, h] = exportSize(c);
+  for (const codec of ['avc1.640028', 'avc1.4d0028', 'avc1.42e028', 'avc1.640033']) {
+    const cfg = { codec, width: w, height: h, bitrate: HQ.bitrate, framerate: HQ.fps, avc: { format: 'avc' }, latencyMode: 'quality' };
+    try { if ((await VideoEncoder.isConfigSupported(cfg)).supported) return cfg; } catch {}
+  }
+  return null;
+}
+async function hqAudioConfig() {
+  for (const cfg of [{ codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: 2, bitrate: 192000 }, { codec: 'opus', sampleRate: 48000, numberOfChannels: 2, bitrate: 160000 }]) {
+    try { if ((await AudioEncoder.isConfigSupported(cfg)).supported) return cfg; } catch {}
+  }
+  return null;
+}
+async function hqSupported(c) {
+  if (localStorage.getItem('clipmint-realtime-export') === '1') return false;
+  ensureAudio();
+  return !!((await hqVideoConfig(c)) && (await hqAudioConfig()) && window.MediaRecorder && audioDest);
+}
+let vX = null; // hidden player used only for exact frame seeks
+async function exportHQ(c, batch) {
+  const vcfg = await hqVideoConfig(c), acfg = await hqAudioConfig();
+  ensureAudio(); if (!audioDest) return null;
+  S.exporting = true;
+  $('eExport').disabled = true; $('eBack').disabled = true; $('eExp').hidden = false; $('eOut').hidden = true;
+  const plan = editPlan(c), total = Math.max(1, Math.round(plan.kept * HQ.fps));
+  const [W, H] = exportSize(c);
+  const say = (p, what) => { $('eExpBar').style.width = (p * 100) + '%'; $('eExpTxt').textContent = `${what} · ${Math.round(p * 100)}%`; };
+
+  // ---- pass 1: audio, real time, recorded from the editor's audio graph
+  const amime = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/webm', 'audio/ogg;codecs=opus'].find((t) => MediaRecorder.isTypeSupported(t)) || '';
+  const arec = new MediaRecorder(audioDest.stream, amime ? { mimeType: amime, audioBitsPerSecond: 256000 } : {});
+  const achunks = []; arec.ondataavailable = (e) => e.data.size && achunks.push(e.data);
+  const astopped = new Promise((r) => arec.onstop = r);
+  try { await Promise.race([audioCtx?.resume(), wait(1500)]); } catch {}
+  await seek(vP, c.start);
+  arec.start(500);
+  S.playing = true; sfxLast = c.start; audioSetup(c); musicStart(c, c.start);
+  try { await Promise.race([vP.play(), wait(1500)]); } catch {}
+  let prevT = -1, moved = performance.now(), aborted = '';
+  while (true) {
+    await Promise.race([nextFrame(), wait(60)]);
+    let t = vP.currentTime;
+    if (t >= c.end || vP.ended) break;
+    if (t !== prevT) { prevT = t; moved = performance.now(); }
+    else {
+      const stuck = performance.now() - moved;
+      if (stuck > 1500 && vP.paused) { try { await Promise.race([vP.play(), wait(1500)]); } catch {} }
+      if (stuck > 20000) { aborted = 'Playback stopped and would not restart. Keep this window open and try Export again.'; break; }
+    }
+    const cut = cutAt(c, t);
+    if (cut) {
+      vP.pause(); arec.pause();
+      await seek(vP, Math.min(cut[1], c.end));
+      t = vP.currentTime; sfxLast = t;
+      if (t >= c.end) break;
+      arec.resume(); try { await Promise.race([vP.play(), wait(1500)]); } catch {}
+      continue;
+    }
+    segTick(c, t); fireSfx(c, t); musicTick(c, t);
+    if (performance.now() - (exportHQ._ui || 0) > 120) { exportHQ._ui = performance.now(); renderAt(t); say(clamp(srcToOut(c, t) / plan.kept, 0, 1) * 0.4, 'Recording audio'); }
+  }
+  vP.pause(); S.playing = false; musicStop(); brollPause(); vP.playbackRate = 1;
+  arec.stop(); await astopped;
+  if (aborted) { S.exporting = false; $('eExport').disabled = false; $('eBack').disabled = false; $('eExpTxt').textContent = aborted; renderAt(c.start); return { aborted: true }; }
+
+  // ---- pass 2: video, every frame from an exact seek
+  if (!vX) { vX = document.createElement('video'); vX.muted = true; vX.playsInline = true; vX.preload = 'auto'; vX.crossOrigin = 'anonymous'; }
+  if (vX.src !== S.url) { vX.src = S.url; await new Promise((r, j) => { vX.onloadeddata = r; vX.onerror = () => j(new Error('video load failed')); }); }
+  const target = new Mp4Muxer.ArrayBufferTarget();
+  const muxer = new Mp4Muxer.Muxer({ target, video: { codec: 'avc', width: W, height: H, frameRate: HQ.fps }, audio: { codec: acfg.codec.startsWith('mp4a') ? 'aac' : 'opus', sampleRate: 48000, numberOfChannels: 2 }, fastStart: 'in-memory', firstTimestampBehavior: 'offset' });
+  let encErr = null;
+  const venc = new VideoEncoder({ output: (ch, meta) => muxer.addVideoChunk(ch, meta), error: (e) => { encErr = e; } });
+  venc.configure(vcfg);
+  const rc = document.createElement('canvas'); rc.width = W; rc.height = H;
+  const rctx = rc.getContext('2d', { alpha: false });
+  S.offline = true;
+  const fd = 1e6 / HQ.fps;
+  let reader = null; try { reader = window.FrameReader ? await FrameReader.open(S.file) : null; } catch (e) { console.warn('[clipmint] frame reader unavailable:', e); }
+  for (let i = 0; i < total; i++) {
+    if (encErr) throw encErr;
+    const tOut = i / HQ.fps, tSrc = Math.min(outToSrc(c, tOut), c.end - 0.001);
+    let src = vX;
+    if (reader) { try { src = (await reader.frameAt(tSrc)) || vX; } catch (e) { console.warn('[clipmint] frame reader failed, seeking instead:', e); reader.close(); reader = null; } }
+    if (src === vX && Math.abs(vX.currentTime - tSrc) > 0.5 / HQ.fps) await seek(vX, tSrc);
+    // b-roll videos follow exactly too
+    for (const ov of c.ov || []) if (ov.type === 'broll' && tSrc >= ov.t0 && tSrc <= ov.t1) { const m = S.media[ov.mediaId]; if (m && m.type === 'video') { const want = Math.min((tSrc - ov.t0) * segAt(c, tSrc).speed + (ov.inPt || 0), (m.el.duration || 1) - 0.05); if (Math.abs(m.el.currentTime - want) > 0.02) await seek(m.el, want); } }
+    drawFrame(rctx, src, c, tSrc, W, H);
+    const fr = new VideoFrame(rc, { timestamp: Math.round(i * fd), duration: Math.round(fd) });
+    venc.encode(fr, { keyFrame: i % (HQ.fps * 2) === 0 });
+    fr.close();
+    while (venc.encodeQueueSize > 4) await wait(4);
+    if (i % 6 === 0) { pv.getContext('2d').drawImage(rc, 0, 0, pv.width, pv.height); say(0.4 + 0.55 * (i / total), `Rendering ${W}×${H}, every frame`); await wait(0); }
+  }
+  await venc.flush(); venc.close();
+  if (reader) reader.close();
+  S.offline = false;
+  if (encErr) throw encErr;
+
+  // ---- audio: decode the recording, fit it to the video length, encode, mux
+  say(0.96, 'Finishing');
+  const abuf = await new OfflineAudioContext(2, 48000, 48000).decodeAudioData(await new Blob(achunks, { type: amime || 'audio/webm' }).arrayBuffer());
+  const need = Math.round((total / HQ.fps) * 48000);
+  const L = new Float32Array(need), R = new Float32Array(need);
+  const l0 = abuf.getChannelData(0), r0 = abuf.numberOfChannels > 1 ? abuf.getChannelData(1) : l0;
+  L.set(l0.subarray(0, Math.min(need, l0.length))); R.set(r0.subarray(0, Math.min(need, r0.length)));
+  const aenc = new AudioEncoder({ output: (ch, meta) => muxer.addAudioChunk(ch, meta), error: (e) => { encErr = e; } });
+  aenc.configure(acfg);
+  const N = 1024, planar = new Float32Array(N * 2);
+  for (let o = 0; o < need; o += N) {
+    const n = Math.min(N, need - o);
+    planar.set(L.subarray(o, o + n), 0); planar.set(R.subarray(o, o + n), n);
+    aenc.encode(new AudioData({ format: 'f32-planar', sampleRate: 48000, numberOfFrames: n, numberOfChannels: 2, timestamp: Math.round((o / 48000) * 1e6), data: planar.slice(0, n * 2) }));
+    if (aenc.encodeQueueSize > 50) await wait(1);
+  }
+  await aenc.flush(); aenc.close();
+  if (encErr) throw encErr;
+  muxer.finalize();
+
+  lastBlob = new Blob([target.buffer], { type: 'video/mp4' });
+  lastName = (c.title.replace(/[^\p{L}\p{N} _-]/gu, '').trim().replace(/\s+/g, '-').slice(0, 60) || 'clip') + '.mp4';
+  $('eExpBar').style.width = '100%';
+  $('eExpTxt').textContent = `Done · ${fmt(plan.kept)} · ${(lastBlob.size / 1048576).toFixed(1)} MB MP4 · ${W}×${H} ${HQ.fps} fps`;
+  const ov2 = $('eOutV'); if (ov2.src) URL.revokeObjectURL(ov2.src); ov2.src = URL.createObjectURL(lastBlob);
+  $('eOut').hidden = false; $('eSaveNote').textContent = downloads ? '' : 'Saving is not available in this view — right-click the video above and choose "Save video as".';
+  $('eSave').hidden = !downloads;
+  S.exporting = false; $('eExport').disabled = false; $('eBack').disabled = false;
+  if (STANDALONE && downloads) autoSave(lastName, lastBlob);
+  else if (!batch) window.CM?.toast('Export ready · MP4');
   if (!batch) { const r = $('eExport').getBoundingClientRect(); window.CM?.sparks(r.left + r.width / 2, r.top + r.height / 2, 16, 60); }
   renderAt(c.start);
   return { blob: lastBlob, name: lastName };
@@ -2107,6 +2255,7 @@ function drawBroll(ctx, c, t, W, H) {
   }
 }
 function syncBroll(m, ov, t) {
+  if (S.offline) return; // exact seeks are done by the exporter
   const want = (t - ov.t0) * segAt(S.current, t).speed + (ov.inPt || 0);
   if (Math.abs(m.el.currentTime - want) > 0.35) m.el.currentTime = Math.min(want, (m.el.duration || 1) - 0.05);
   if (S.playing && m.el.paused) m.el.play().catch(() => {});
