@@ -617,7 +617,7 @@ async function trackAll() {
     if (!c.track) await trackClip(c, f);
     scoreClip(c); updateCard(c);
     await drawThumb(c);
-    if (S.current === c) { $('eTrackNote').textContent = trackNote(c); if (!S.playing) renderAt(curT()); }
+    if (S.current === c) { $('eTrackNote').textContent = trackNote(c); syncGaming(); if (!S.playing) renderAt(curT()); }
   }
 }
 
@@ -625,7 +625,7 @@ async function trackClip(c, f) {
   const vA = $('vA'), cw = 256, ch = Math.round(256 * S.vh / S.vw);
   const cv = document.createElement('canvas'); cv.width = cw; cv.height = ch;
   const cx = cv.getContext('2d', { willReadFrequently: true });
-  const step = 0.5, samples = [];
+  const step = 0.5, samples = [], small = [];
   let prev = null, two = 0, n = 0;
   for (let t = c.start; t <= c.end; t += step) {
     await seek(vA, t);
@@ -633,7 +633,9 @@ async function trackClip(c, f) {
     let faces = [];
     if (f) {
       const det = await detect(f, cv);
-      faces = det.map((d) => ({ x: d.boundingBox.xCenter, y: d.boundingBox.yCenter, w: d.boundingBox.width })).filter((d) => d.w > 0.04).sort((a, b) => b.w - a.w);
+      const all = det.map((d) => ({ x: d.boundingBox.xCenter, y: d.boundingBox.yCenter, w: d.boundingBox.width, h: d.boundingBox.height }));
+      small.push(...all.filter((d) => d.w > 0.015 && d.w < 0.2));
+      faces = all.filter((d) => d.w > 0.04).sort((a, b) => b.w - a.w);
     }
     // motion energy per column as a fallback signal
     const img = cx.getImageData(0, 0, cw, ch).data;
@@ -668,8 +670,22 @@ async function trackClip(c, f) {
   let la = 0.3, ra = 0.7;
   c.split = pairs.map((p, i) => { if (p) { la += (p[0].x - la) * 0.5; ra += (p[1].x - ra) * 0.5; } return { t: samples[i].t, a: la, b: ra }; });
   c.track = sm;
+  c.cam = findCam(small, samples.length);
 }
-function trackLabel(c) { return c.trackSrc === 'face' ? (c.faces2 > 0.5 ? 'Reframed · two speakers' : 'Reframed · speaker tracked') : 'Reframed · motion tracked'; }
+// a webcam overlay = a small face that stays in one spot (usually a corner) for most of the clip
+function findCam(faces, nSamples) {
+  if (!faces.length || faces.length < nSamples * 0.4) return null;
+  const med = (k) => { const a = faces.map((f) => f[k]).sort((p, q) => p - q); return a[Math.floor(a.length / 2)]; };
+  const fx = med('x'), fy = med('y'), fw = med('w');
+  const steady = faces.filter((f) => Math.abs(f.x - fx) < 0.08 && Math.abs(f.y - fy) < 0.08).length / faces.length;
+  if (steady < 0.6 || fw > 0.16) return null;
+  const nearEdge = fx < 0.33 || fx > 0.67 || fy < 0.3 || fy > 0.7;
+  if (!nearEdge) return null;
+  const ar = (S.vw || 1920) / (S.vh || 1080);
+  const w = clamp(fw * 3.4, 0.14, 0.5), h = clamp(w * ar * 9 / 16, 0.1, 0.6);
+  return { x: clamp(fx - w / 2, 0, 1 - w), y: clamp(fy - h * 0.45, 0, 1 - h), w, h, auto: true };
+}
+function trackLabel(c) { if (c.cam && c.o.layout !== 'fill' && c.o.layout !== 'fit') return 'Reframed · webcam + gameplay'; return c.trackSrc === 'face' ? (c.faces2 > 0.5 ? 'Reframed · two speakers' : 'Reframed · speaker tracked') : 'Reframed · motion tracked'; }
 function trackNote(c) {
   if (!c.track) return 'Analyzing speakers…';
   return c.trackSrc === 'face' ? (c.faces2 > 0.5 ? 'AI found two speakers — Auto uses split screen.' : 'AI is following the main speaker.') : 'No faces found — following on-screen motion.';
@@ -694,6 +710,12 @@ const easeOut = (x) => 1 - (1 - clamp(x, 0, 1)) ** 3;
 const easeInOut = (x) => { x = clamp(x, 0, 1); return x < 0.5 ? 4 * x * x * x : 1 - (-2 * x + 2) ** 3 / 2; };
 
 const blurC = document.createElement('canvas');
+// draw a source rectangle into a destination box, cropping to fill it (no stretching)
+function drawBox(ctx, v, sx, sy, sw, sh, dx, dy, dw, dh) {
+  const want = dw / dh, have = sw / sh;
+  if (have > want) { const nw = sh * want; sx += (sw - nw) / 2; sw = nw; } else { const nh = sw / want; sy += (sh - nh) / 2; sh = nh; }
+  ctx.drawImage(v, sx, sy, sw, sh, dx, dy, dw, dh);
+}
 function drawCrop(ctx, v, cxN, cyN, dx, dy, dw, dh, zoom) {
   const vw = v.videoWidth || S.vw, vh = v.videoHeight || S.vh;
   let ch = vh / zoom, cw = ch * dw / dh;
@@ -806,7 +828,7 @@ function drawFrame(ctx, v, c, t, W, H, opt = {}) {
   ctx.save(); ctx.filter = lookFilter(o) + (tr && tr.type === 'whip' ? ` blur(${Math.round(14 * (1 - tr.k))}px)` : '');
   if (tr && tr.type === 'whip') ctx.translate(W * 0.18 * (1 - easeOut(tr.k)), 0);
   let layout = o.layout;
-  if (layout === 'auto') layout = o.aspect === '16:9' ? 'fit' : (c.faces2 > 0.5 && o.trackMode === 'face' ? 'split' : 'fill');
+  if (layout === 'auto') layout = o.aspect === '16:9' ? 'fit' : (c.cam && o.trackMode === 'face' ? 'gaming' : c.faces2 > 0.5 && o.trackMode === 'face' ? 'split' : 'fill');
   const vw = v.videoWidth || S.vw, vh = v.videoHeight || S.vh;
   let x = 0.5, y = 0.45;
   if (o.trackMode === 'face' && c.track) { x = trackAt(c.track, t, 'x'); y = clamp(trackAt(c.track, t, 'y'), 0.3, 0.6); }
@@ -819,6 +841,26 @@ function drawFrame(ctx, v, c, t, W, H, opt = {}) {
     ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, H); ctx.clip();
     ctx.drawImage(v, (W - dw) / 2 + (0.5 - x) * (dw - W) * (zoom > 1 ? 0.5 : 0), (H - dh) / 2, dw, dh);
     ctx.restore();
+  } else if (layout === 'gaming') {
+    // webcam on top, gameplay below (the classic streamer short)
+    const cam = o.camBox || c.cam || { x: 0.72, y: 0.02, w: 0.26, h: 0.26 };
+    const top = Math.round(H * (o.camSplit || 38) / 100);
+    drawBox(ctx, v, cam.x * vw, cam.y * vh, cam.w * vw, cam.h * vh, 0, 0, W, top);
+    const gh = H - top, gz = (o.gameZoom || 100) / 100;
+    const fitS = Math.min(W / vw, gh / vh), fillS = Math.max(W / vw, gh / vh);
+    const sc = gz >= 1 ? fillS * gz : fitS + (fillS - fitS) * clamp((gz - 0.6) / 0.4, 0, 1); // below 100: show more of the screen
+    const dw = vw * sc, dh = vh * sc;
+    ctx.save(); ctx.beginPath(); ctx.rect(0, top, W, gh); ctx.clip();
+    if (dw < W - 1 || dh < gh - 1) { // fill the gaps with a soft blurred copy
+      blurC.width = 64; blurC.height = Math.round(64 * gh / W);
+      blurC.getContext('2d').drawImage(v, 0, 0, blurC.width, blurC.height);
+      ctx.save(); ctx.filter = 'blur(18px) brightness(0.5)'; ctx.drawImage(blurC, -W * 0.1, top - gh * 0.1, W * 1.2, gh * 1.2); ctx.restore();
+    }
+    const dx = dw > W ? clamp(W / 2 - (o.gameX ?? 0.5) * dw, W - dw, 0) : (W - dw) / 2;
+    const dy = dh > gh ? top + (gh - dh) / 2 : top + (gh - dh) / 2;
+    ctx.drawImage(v, dx, dy, dw, dh);
+    ctx.restore();
+    ctx.fillStyle = o.hi; ctx.fillRect(0, top - 3, W, 6);
   } else if (layout === 'split' && c.split) {
     const a = trackAt(c.split, t, 'a'), b2 = trackAt(c.split, t, 'b');
     drawCrop(ctx, v, a, y, 0, 0, W, H / 2, zoom);
@@ -833,7 +875,7 @@ function drawFrame(ctx, v, c, t, W, H, opt = {}) {
   if (tr) drawTrans(ctx, tr, W, H);
   // soft vignette at caption zone for readability
   if (!opt.noCaptions) {
-    const cy = H * (layout === 'split' ? 0.5 : o.pos / 100);
+    const cy = H * (layout === 'split' ? 0.5 : layout === 'gaming' ? (o.camSplit || 38) / 100 : o.pos / 100);
     const gr = ctx.createLinearGradient(0, cy - H * 0.16, 0, cy + H * 0.16);
     gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(0.5, 'rgba(0,0,0,.22)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = gr; ctx.fillRect(0, cy - H * 0.16, W, H * 0.32);
@@ -909,7 +951,7 @@ function drawCaptions(ctx, c, t, W, H, layout) {
   const gs = editPlan(c).groups;
   const gi = gs.findIndex((g, i) => t >= g.s - 0.05 && t < (gs[i + 1]?.s ?? g.e + 0.5) && t < g.e + 0.7);
   if (gi < 0) return;
-  const cy = H * (layout === 'split' ? 0.5 : c.o.pos / 100);
+  const cy = H * (layout === 'split' ? 0.5 : layout === 'gaming' ? (c.o.camSplit || 38) / 100 : c.o.pos / 100);
   renderGroup(ctx, TEMPLATES[c.o.tpl], c.o, gs[gi], t, W, H, cy);
 }
 
@@ -1114,6 +1156,7 @@ function syncControls() {
   $('eCut').checked = o.cutPauses; $('eSfx').value = o.sfxLevel; $('eZoomStyle').value = o.zoomStyle;
   $('eAspect').value = o.aspect; $('eLayout').value = o.layout; $('eTrack').value = o.trackMode; $('eZoom').value = o.zoom;
   $('eTrackNote').textContent = trackNote(c);
+  syncGaming();
   $('eStart').value = c.start.toFixed(1); $('eEnd').value = c.end.toFixed(1);
   const [W, H] = previewSize(c); pv.width = W; pv.height = H;
   renderLines(); renderPost(); renderCtx(); updateCutNote(); renderFx(); syncExtra();
@@ -1212,12 +1255,47 @@ bind('eZoomStyle', (o, e) => o.zoomStyle = e.value, 'change');
 $('eKwList').addEventListener('change', () => { if (!S.current) return; S.current.kw = $('eKwList').value.split(',').map((s) => s.trim()).filter(Boolean); refresh(); });
 $('eHookTxt').addEventListener('input', () => { if (S.current) { S.current.hookText = $('eHookTxt').value; refresh(); } });
 bind('eAspect', (o, e) => { o.aspect = e.value; const [W, H] = previewSize(S.current); pv.width = W; pv.height = H; }, 'change');
-bind('eLayout', (o, e) => o.layout = e.value, 'change');
+bind('eLayout', (o, e) => { o.layout = e.value; syncGaming(); }, 'change');
+// gaming layout: webcam box + gameplay framing, all adjustable by hand
+function camOf(c) { return c.o.camBox || c.cam || { x: 0.72, y: 0.02, w: 0.26, h: 0.26 }; }
+function syncGaming() {
+  const c = S.current; if (!c) return;
+  const box = $('eGame'); if (!box) return;
+  const lay = c.o.layout === 'auto' ? (c.cam && c.o.aspect !== '16:9' && c.o.trackMode === 'face' ? 'gaming' : '') : c.o.layout;
+  box.hidden = lay !== 'gaming';
+  const cam = camOf(c);
+  $('eCamX').value = Math.round(cam.x * 100); $('eCamY').value = Math.round(cam.y * 100); $('eCamW').value = Math.round(cam.w * 100); $('eCamH').value = Math.round(cam.h * 100);
+  $('eCamSplit').value = c.o.camSplit || 38; $('eGameX').value = Math.round((c.o.gameX ?? 0.5) * 100); $('eGameZoom').value = c.o.gameZoom || 100;
+  $('eCamNote').textContent = c.o.camBox ? 'Webcam box set by hand.' : c.cam ? 'Webcam found automatically — adjust it if it’s off.' : 'No webcam found — drag the sliders to frame it.';
+  drawCamPick();
+}
+function drawCamPick() { // small picture of the whole video with the webcam box drawn on it
+  const c = S.current, cv = $('eCamPick'); if (!c || !cv || $('eGame').hidden) return;
+  const ctx = cv.getContext('2d'), vw = vP.videoWidth || S.vw, vh = vP.videoHeight || S.vh;
+  cv.width = 320; cv.height = Math.round(320 * vh / vw);
+  try { ctx.drawImage(vP, 0, 0, cv.width, cv.height); } catch {}
+  const cam = camOf(c); ctx.strokeStyle = c.o.hi || '#3ddc97'; ctx.lineWidth = 3;
+  ctx.strokeRect(cam.x * cv.width, cam.y * cv.height, cam.w * cv.width, cam.h * cv.height);
+}
+const setCam = () => { const c = S.current; if (!c) return; const w = +$('eCamW').value / 100, h = +$('eCamH').value / 100; c.o.camBox = { x: Math.min(+$('eCamX').value / 100, 1 - w), y: Math.min(+$('eCamY').value / 100, 1 - h), w, h }; $('eCamNote').textContent = 'Webcam box set by hand.'; drawCamPick(); refresh(); };
+['eCamX', 'eCamY', 'eCamW', 'eCamH'].forEach((id) => $(id).addEventListener('input', setCam));
+$('eCamSplit').addEventListener('input', () => { if (S.current) { S.current.o.camSplit = +$('eCamSplit').value; refresh(); } });
+$('eGameX').addEventListener('input', () => { if (S.current) { S.current.o.gameX = +$('eGameX').value / 100; refresh(); } });
+$('eGameZoom').addEventListener('input', () => { if (S.current) { S.current.o.gameZoom = +$('eGameZoom').value; refresh(); } });
+$('eCamAuto').onclick = () => { const c = S.current; if (!c) return; delete c.o.camBox; syncGaming(); refresh(); };
+// drag on the small picture to draw the webcam box
+(() => {
+  const cv = $('eCamPick'); let st = null;
+  const pt = (e) => { const r = cv.getBoundingClientRect(); return [clamp((e.clientX - r.left) / r.width, 0, 1), clamp((e.clientY - r.top) / r.height, 0, 1)]; };
+  cv.addEventListener('pointerdown', (e) => { st = pt(e); cv.setPointerCapture(e.pointerId); });
+  cv.addEventListener('pointermove', (e) => { if (!st || !S.current) return; const [x, y] = pt(e); const w = Math.abs(x - st[0]), h = Math.abs(y - st[1]); if (w < 0.03 || h < 0.03) return; S.current.o.camBox = { x: Math.min(x, st[0]), y: Math.min(y, st[1]), w, h }; syncGaming(); refresh(); });
+  cv.addEventListener('pointerup', () => { st = null; });
+})();
 bind('eTrack', (o, e) => o.trackMode = e.value, 'change');
 bind('eZoom', (o, e) => o.zoom = +e.value);
 
 // brand style: copy this clip's look to every clip, and remember it for next time
-const STYLE_KEYS = ['tpl', 'hi', 'hi2', 'fg', 'pos', 'size', 'filler', 'upper', 'hook', 'prog', 'keywords', 'emojis', 'cutPauses', 'sfxLevel', 'zoomStyle', 'aspect', 'layout', 'logoId', 'logoPos', 'logoSize', 'logoOp', 'cta', 'ctaOn', 'enhance', 'music', 'musicVol', 'look', 'bri', 'con', 'sat', 'vig', 'grain', 'bars', 'trans'];
+const STYLE_KEYS = ['tpl', 'hi', 'hi2', 'fg', 'pos', 'size', 'filler', 'upper', 'hook', 'prog', 'keywords', 'emojis', 'cutPauses', 'sfxLevel', 'zoomStyle', 'aspect', 'layout', 'camBox', 'camSplit', 'gameX', 'gameZoom', 'logoId', 'logoPos', 'logoSize', 'logoOp', 'cta', 'ctaOn', 'enhance', 'music', 'musicVol', 'look', 'bri', 'con', 'sat', 'vig', 'grain', 'bars', 'trans'];
 $('eApplyAll').onclick = () => {
   const src = S.current.o, pick = Object.fromEntries(STYLE_KEYS.map((k) => [k, src[k]]));
   for (const c of S.clips) { Object.assign(c.o, pick); c._plan = null; }
@@ -1278,25 +1356,49 @@ function loop() {
   renderAt(t);
   raf = requestAnimationFrame(loop);
 }
+let playToken = 0;
 async function startPlay() {
-  const c = S.current; if (!c) return;
-  ensureAudio(); try { await audioCtx?.resume(); } catch {}
+  const c = S.current; if (!c || S.exporting) return;
+  const tok = ++playToken;
+  S.playing = true; $('ePlay').textContent = '❚❚'; $('ePlay').setAttribute('aria-label', 'Pause');
+  ensureAudio(); try { await Promise.race([audioCtx?.resume(), wait(800)]); } catch {}
+  if (tok !== playToken || !S.playing) return; // paused while starting
   if (vP.currentTime < c.start || vP.currentTime >= c.end - 0.05) await seek(vP, c.start);
-  S.playing = true; sfxLast = vP.currentTime; $('ePlay').textContent = '❚❚'; audioSetup(c); musicStart(c, vP.currentTime);
-  try { await vP.play(); } catch (e) { console.warn(e); }
-  loop();
+  if (tok !== playToken || !S.playing) return;
+  sfxLast = vP.currentTime; audioSetup(c); musicStart(c, vP.currentTime);
+  try { await Promise.race([vP.play(), wait(1500)]); } catch (e) { console.warn(e); }
+  if (tok !== playToken || !S.playing) { vP.pause(); return; }
+  cancelAnimationFrame(raf); loop();
 }
-function stopPlay() { S.playing = false; cancelAnimationFrame(raf); vP.pause(); $('ePlay').textContent = '▶'; musicStop(); brollPause(); }
-$('ePlay').onclick = () => S.playing ? stopPlay() : startPlay();
+function stopPlay() { playToken++; S.playing = false; cancelAnimationFrame(raf); vP.pause(); $('ePlay').textContent = '▶'; $('ePlay').setAttribute('aria-label', 'Play'); musicStop(); brollPause(); }
+function togglePlay() { S.playing ? stopPlay() : startPlay(); }
+$('ePlay').onclick = togglePlay;
+// click the video to play/pause (like CapCut); clicking an element on it selects it instead
+pv.tabIndex = 0;
+let pvDown = null;
+pv.addEventListener('pointerdown', (e) => { pvDown = { x: e.clientX, y: e.clientY, t: performance.now() }; if (document.activeElement && document.activeElement !== pv && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) document.activeElement.blur(); pv.focus({ preventScroll: true }); });
+pv.addEventListener('click', (e) => {
+  if (!pvDown || S.exporting || ovDrag || selOv || S.current?.o.trackMode === 'manual') return;
+  const moved = Math.hypot(e.clientX - pvDown.x, e.clientY - pvDown.y);
+  if (moved < 6 && performance.now() - pvDown.t < 400 && e.detail === 1) { clearTimeout(pv._t); pv._t = setTimeout(togglePlay, 220); } // wait out a double-click (edit caption)
+  pvDown = null;
+});
+pv.addEventListener('dblclick', () => clearTimeout(pv._t));
 $('eSeek').oninput = async () => {
   const c = S.current; if (!c) return;
   const t = outToSrc(c, ($('eSeek').value / 1000) * editPlan(c).kept);
   sfxLast = -1; await seek(vP, t); if (!S.playing) renderAt(t);
 };
+// Space = play/pause anywhere in the editor except while typing. Buttons would also "click" on Space,
+// which toggled twice (no visible effect), so the key is handled here and the button's own activation is blocked.
 document.addEventListener('keydown', (e) => {
+  if ($('editor').hidden || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || e.target.isContentEditable) return;
+  if (e.code === 'Space' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); if (!e.repeat) togglePlay(); }
+}, true);
+document.addEventListener('keyup', (e) => {
   if ($('editor').hidden || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
-  if (e.key === ' ') { e.preventDefault(); $('ePlay').click(); }
-});
+  if (e.code === 'Space' || e.key === ' ') e.preventDefault();
+}, true);
 
 /* ---------- export: records the edit, pausing the recorder across every jump cut ---------- */
 let lastBlob = null, lastName = '';
@@ -1371,10 +1473,27 @@ async function exportClip(batch) {
   $('eOut').hidden = false; $('eSaveNote').textContent = downloads ? '' : 'Saving is not available in this view — right-click the video above and choose "Save video as".';
   $('eSave').hidden = !downloads;
   S.exporting = false; $('eExport').disabled = false; $('eBack').disabled = false;
-  if (!batch) window.CM?.toast(`Export ready · ${ext.toUpperCase()}`);
+  if (STANDALONE && downloads) { autoSave(lastName, lastBlob); }
+  else if (!batch) window.CM?.toast(`Export ready · ${ext.toUpperCase()}`);
   if (!batch) { const r = $('eExport').getBoundingClientRect(); window.CM?.sparks(r.left + r.width / 2, r.top + r.height / 2, 16, 60); }
   renderAt(c.start);
   return { blob: lastBlob, name: lastName };
+}
+// desktop app and web version: save the file as soon as it's rendered (no extra click)
+async function autoSave(name, blob) {
+  try {
+    await downloads.save({ filename: name, data: blob });
+    if (window.clipmintDesktop?.onSaved) $('eSaveNote').textContent = 'Saving to Downloads › Clipmint…';
+    else { $('eSaveNote').textContent = 'Downloaded — check your Downloads folder.'; window.CM?.toast('Clip downloaded', 'ok'); }
+  } catch (e) { $('eSaveNote').textContent = 'Could not save automatically — use “Save to device”.'; }
+}
+if (window.clipmintDesktop?.onSaved) {
+  window.clipmintDesktop.onSaved(({ path, name }) => {
+    const n = $('eSaveNote'); n.innerHTML = '';
+    n.append(`Saved to Downloads › Clipmint › ${name} `);
+    const b = el('button', 'mini', 'Show in folder'); b.onclick = () => window.clipmintDesktop.showItem(path); n.append(b);
+    window.CM?.toast('Saved to Downloads › Clipmint', 'ok');
+  });
 }
 $('eExport').onclick = () => exportClip();
 $('eSave').onclick = async () => {
@@ -1726,21 +1845,25 @@ $('frGo').onclick = () => {
 $('batchGo').onclick = async () => {
   if (S.exporting || !S.clips.length) return;
   const list = [...S.clips].sort((a, b) => b.score - a.score), out = [];
-  const m = $('batch'); m.hidden = false; $('batchList').innerHTML = ''; $('batchTitle').textContent = `Exporting ${list.length} clips`;
+  const m = $('batch'); m.hidden = false; $('batchList').innerHTML = ''; $('batchTitle').textContent = `Exporting ${list.length} clips`; $('batchNote').textContent = 'Each clip plays through once while it renders (real time), so this takes about as long as the clips themselves.' + (STANDALONE && downloads ? ' Files save automatically as they finish.' : '');
   const rows = list.map((c) => { const r = el('div', 'brow'); r.append(el('span', '', c.title), el('em', '', 'queued')); $('batchList').append(r); return r; });
   for (let i = 0; i < list.length; i++) {
     rows[i].querySelector('em').textContent = 'rendering…'; rows[i].classList.add('on');
     await openEditor(list[i]);
+    const em0 = rows[i].querySelector('em');
+    const iv = setInterval(() => { const m2 = ($('eExpTxt').textContent.match(/(\d+)%/) || [])[1]; if (m2) em0.textContent = `rendering ${m2}%`; }, 500);
     const res = await exportClip(true);
+    clearInterval(iv);
     rows[i].classList.remove('on');
     if (!res) { rows[i].querySelector('em').textContent = 'failed'; continue; }
     out.push(res);
     const em = rows[i].querySelector('em'); em.textContent = '';
-    if (downloads) { const b = el('button', 'mini', 'Save'); b.onclick = async () => { try { await downloads.save({ filename: res.name, data: res.blob }); b.textContent = 'Saved'; b.disabled = true; } catch {} }; em.append(b); }
+    if (downloads && STANDALONE) em.textContent = 'saved';
+    else if (downloads) { const b = el('button', 'mini', 'Save'); b.onclick = async () => { try { await downloads.save({ filename: res.name, data: res.blob }); b.textContent = 'Saved'; b.disabled = true; } catch {} }; em.append(b); }
     else em.textContent = 'ready';
   }
   $('editor').hidden = true; document.body.style.overflow = '';
-  $('batchTitle').textContent = `${out.length} clips ready`; toast(`${out.length} clips rendered`);
+  $('batchTitle').textContent = STANDALONE && downloads ? `${out.length} clips saved${window.clipmintDesktop ? ' to Downloads › Clipmint' : ' to your Downloads folder'}` : `${out.length} clips ready`; toast(`${out.length} clips rendered`);
   renderGrid();
 };
 $('batchClose').onclick = () => $('batch').hidden = true;

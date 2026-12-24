@@ -101,6 +101,7 @@ jobs:
         env:
           CLIPMINT_SMOKE: ${{ !matrix.link && format('{0}/tests/{1}', github.workspace, matrix.video || (matrix.long && 'long.mp4') || 'fixture.mp4') || '' }}
           CLIPMINT_SMOKE_LINK: ${{ matrix.link || '' }}
+          CLIPMINT_SMOKE_REALSAVE: '1'
           CLIPMINT_SMOKE_OUT: ${{ runner.temp }}/smoke-result.json
           APPIMAGE_EXTRACT_AND_RUN: '1'
         run: |

@@ -46,14 +46,25 @@ module.exports = function smoke(win) {
     if (msg.startsWith('CLIPMINT_SMOKE ')) {
       const { type, msg: m } = JSON.parse(msg.slice(15));
       if (type === 'fail') return finish(false, m);
-      if (type === 'done') { const mb = parseFloat((m.match(/([\d.]+) MB/) || [])[1] || '0'); step('export: ' + m); return finish(mb > 0.05, m); }
+      if (type === 'done') {
+        const mb = parseFloat((m.match(/([\d.]+) MB/) || [])[1] || '0'); step('export: ' + m);
+        if (!process.env.CLIPMINT_SMOKE_REALSAVE) return finish(mb > 0.05, m);
+        // check the clip really landed in Downloads/Clipmint
+        const dir = path.join(app.getPath('downloads'), 'Clipmint');
+        let tries = 0; const iv = setInterval(() => {
+          const files = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => /\.(mp4|webm)$/.test(f)) : [];
+          if (files.length) { clearInterval(iv); const sz = fs.statSync(path.join(dir, files[0])).size; step('saved ' + path.join(dir, files[0]) + ' (' + (sz / 1048576).toFixed(1) + ' MB)'); finish(sz > 50000, m + ' · saved to ' + dir); }
+          else if (++tries > 30) { clearInterval(iv); finish(false, 'export finished but no file was saved in ' + dir); }
+        }, 500);
+        return;
+      }
       return step((type === 'note' ? '… ' : '') + m);
     }
     if (level === 'error' || level === 3) errors.push(msg.slice(0, 300));
     if (process.env.CLIPMINT_SMOKE_VERBOSE) console.log('PAGE', level, msg.slice(0, 200));
   });
   wc.on('render-process-gone', (e, d) => finish(false, 'renderer crashed: ' + d.reason));
-  wc.session.on('will-download', (e, item) => item.setSavePath(path.join(app.getPath('temp'), item.getFilename())));
+  if (!process.env.CLIPMINT_SMOKE_REALSAVE) wc.session.on('will-download', (e, item) => item.setSavePath(path.join(app.getPath('temp'), item.getFilename())));
   wc.once('did-finish-load', async () => {
     try {
       step('page loaded');

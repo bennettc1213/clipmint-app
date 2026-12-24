@@ -80,9 +80,20 @@ async function createWindow() {
   win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith(`http://127.0.0.1:${port}`)) { e.preventDefault(); shell.openExternal(url); } });
   if (SMOKE) require('./smoke')(win);
   win.loadURL(`http://127.0.0.1:${port}/index.html`);
-  if (!SMOKE) {
-    win.webContents.on('did-finish-load', () => setTimeout(() => checkForUpdate(win), 3000));
-    const iv = setInterval(() => (win.isDestroyed() ? clearInterval(iv) : checkForUpdate(win)), 6 * 3600 * 1000);
+  if (!SMOKE || process.env.CLIPMINT_SMOKE_REALSAVE) {
+    // exported clips go straight to Downloads/Clipmint (no save dialog for every clip)
+    win.webContents.session.on('will-download', (_e, item) => {
+      const fs = require('fs');
+      const dir = path.join(app.getPath('downloads'), 'Clipmint'); fs.mkdirSync(dir, { recursive: true });
+      const base = item.getFilename().replace(/[<>:"/\\|?*\x00-\x1f]/g, '_') || 'clip.mp4';
+      const ext = path.extname(base), stem = base.slice(0, base.length - ext.length);
+      let file = path.join(dir, base), n = 2;
+      while (fs.existsSync(file)) file = path.join(dir, `${stem} (${n++})${ext}`);
+      item.setSavePath(file);
+      item.once('done', (_ev, state) => { if (process.env.CLIPMINT_DEBUG) console.log('DOWNLOAD', state, file, require('fs').existsSync(file)); if (state === 'completed' && !win.isDestroyed()) win.webContents.send('cm:saved', { path: file, name: path.basename(file) }); });
+    });
+    if (!SMOKE) win.webContents.on('did-finish-load', () => setTimeout(() => checkForUpdate(win), 3000));
+    if (!SMOKE) { const iv = setInterval(() => (win.isDestroyed() ? clearInterval(iv) : checkForUpdate(win)), 6 * 3600 * 1000); }
   }
 }
 
@@ -107,6 +118,7 @@ ipcMain.handle('cm:fetchLink', async (e, { url, quality }) => {
     return { ok: true, title, file };
   } catch (err) { return { ok: false, error: String(err && err.message || err) }; }
 });
+ipcMain.handle('cm:showItem', (_e, p) => { shell.showItemInFolder(p); return true; });
 ipcMain.handle('cm:cancelLink', () => { links.cancel(); return true; });
 ipcMain.handle('cm:openDownloads', () => { require('fs').mkdirSync(links.DL(), { recursive: true }); return shell.openPath(links.DL()); });
 

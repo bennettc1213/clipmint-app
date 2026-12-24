@@ -321,6 +321,8 @@ header nav.mainnav{margin-left:28px;gap:2px;position:relative;overflow-x:auto;sc
 .lr-note{color:var(--soft);font-size:12px}
 .linkrow.off .lr-in{opacity:.55}
 @media (max-width:560px){.lr-in{grid-template-columns:1fr auto}.lr-in button{grid-column:1/-1}}
+.gamebox{display:grid;gap:10px}
+#eCamPick{width:100%;border-radius:10px;cursor:crosshair;background:#000;touch-action:none}
 .capfix{display:grid;gap:8px}
 .capfix .sec{margin:0}
 .capfix .note{margin:0;font-size:12.5px;color:var(--soft)}
@@ -445,10 +447,22 @@ header nav.mainnav{margin-left:28px;gap:2px;position:relative;overflow-x:auto;sc
       <div data-pane="frame" class="pane" hidden>
         <div style="display:grid;gap:14px">
           <label>Format<select id="eAspect"><option value="9:16">9:16 Vertical</option><option value="1:1">1:1 Square</option><option value="16:9">16:9 Wide</option></select></label>
-          <label>Layout<select id="eLayout"><option value="auto">Auto</option><option value="fill">Fill — follow speaker</option><option value="split">Split — two speakers</option><option value="fit">Fit — blurred background</option></select></label>
+          <label>Layout<select id="eLayout"><option value="auto">Auto</option><option value="fill">Fill — follow speaker</option><option value="split">Split — two speakers</option><option value="gaming">Gaming — webcam + gameplay</option><option value="fit">Fit — blurred background</option></select></label>
           <label>Speaker tracking<select id="eTrack"><option value="face">AI face tracking</option><option value="manual">Manual — drag the frame</option><option value="center">Center</option></select></label>
           <p class="note" id="eTrackNote"></p>
           <label>Base zoom<input type="range" id="eZoom" min="100" max="180" value="100"></label>
+          <div id="eGame" class="gamebox" hidden>
+            <p class="sec">Webcam (top)</p>
+            <canvas id="eCamPick" title="Drag on the picture to draw the webcam box"></canvas>
+            <p class="note" id="eCamNote"></p>
+            <div class="g2"><label>Left<input type="range" id="eCamX" min="0" max="95"></label><label>Top<input type="range" id="eCamY" min="0" max="95"></label></div>
+            <div class="g2"><label>Width<input type="range" id="eCamW" min="5" max="100"></label><label>Height<input type="range" id="eCamH" min="5" max="100"></label></div>
+            <button id="eCamAuto">Re-detect webcam</button>
+            <p class="sec">Gameplay (bottom)</p>
+            <label>Webcam / gameplay split<input type="range" id="eCamSplit" min="20" max="60" value="38"></label>
+            <div class="g2"><label>Gameplay position<input type="range" id="eGameX" min="0" max="100" value="50"></label><label>Gameplay zoom<input type="range" id="eGameZoom" min="60" max="200" value="100"></label></div>
+            <p class="note">Tip: zoom the gameplay below 100 to show the whole screen instead of the middle.</p>
+          </div>
         </div>
       </div>
       <div data-pane="brand" class="pane" hidden>
@@ -559,7 +573,7 @@ button.arrow:hover:not(:disabled) svg{transform:translateX(4px)}
   <div class="dbody" id="tBody"></div>
   <div class="dfoot"><button class="go arrow" id="tMake" disabled><span>Select text to create a clip</span></button></div>
 </aside>
-<div class="modal" id="batch" hidden><div class="mcard"><div class="dhead"><h3 id="batchTitle">Exporting</h3><button id="batchClose" aria-label="Close">✕</button></div><p class="note">Rendering runs in real time, one clip after another. Keep this tab open.</p><div id="batchList" class="blist"></div></div></div>
+<div class="modal" id="batch" hidden><div class="mcard"><div class="dhead"><h3 id="batchTitle">Exporting</h3><button id="batchClose" aria-label="Close">✕</button></div><p class="note" id="batchNote">Rendering runs in real time, one clip after another. Keep this window open.</p><div id="batchList" class="blist"></div></div></div>
 <div class="modal" id="aiModal" hidden><div class="mcard"><div class="dhead"><h3>AI for clip picking</h3><button id="aiClose" aria-label="Close">✕</button></div>
   <div style="display:grid;gap:12px;padding:0 20px">
     <p class="note">Clipmint works offline, but an AI model picks much better clips, scores them, and powers the AI coach and translation. Groq and Gemini have free tiers. Your key stays in this browser and is sent only to the provider you pick.</p>
