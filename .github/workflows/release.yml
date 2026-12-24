@@ -82,7 +82,7 @@ jobs:
             | `Clipmint-Windows-x64.exe` | Windows installer (most PCs) |
             | `Clipmint-Windows-arm64.exe` | Windows on ARM (Surface Pro X, Snapdragon laptops) |
             | `Clipmint-Windows-Portable.exe` | Windows, no install |
-            | `Clipmint-macOS.dmg` | macOS (Intel + Apple silicon) |
+            | `Clipmint-macOS.dmg` | macOS (Intel + Apple silicon) — first open: System Settings → Privacy & Security → **Open Anyway** |
             | `Clipmint-Linux-x64.AppImage` / `-arm64.AppImage` / `-x64.deb` | Linux and ChromeOS Linux |
             | `Clipmint-Web.zip` | Run locally on anything (see README) |
 

@@ -1,7 +1,7 @@
 {
   "name": "clipmint",
   "productName": "Clipmint",
-  "version": "1.7.1",
+  "version": "1.7.2",
   "description": "Free AI video clipper: long video in, captioned vertical clips out.",
   "author": "Bennett Church (BencStudio)",
   "license": "MIT",
@@ -91,7 +91,8 @@
       "category": "AudioVideo",
       "maintainer": "BencStudio"
     },
-    "publish": null
+    "publish": null,
+    "afterSign": "build/adhoc-sign.js"
   },
   "repository": {
     "type": "git",

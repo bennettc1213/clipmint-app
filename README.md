@@ -29,6 +29,11 @@
 
 The desktop app checks for new versions when it opens and shows an **Update available** button that downloads the right file for your computer.
 
+**Opening on a Mac:** Clipmint isn't from the App Store, so the first time macOS blocks it.
+1. Open the DMG and drag **Clipmint** into **Applications**.
+2. Open it once (macOS says it can't verify it), then go to **System Settings → Privacy & Security**, scroll down and click **Open Anyway**. You only do this once.
+3. If it says Clipmint **"is damaged and can't be opened"** (older downloads), open **Terminal** and run `xattr -cr /Applications/Clipmint.app`, then open it again.
+
 All versions: [Releases page](https://github.com/bennettc1213/clipmint-app/releases)
 
 ## What it does

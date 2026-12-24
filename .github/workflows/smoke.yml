@@ -69,6 +69,8 @@ jobs:
               hdiutil detach /Volumes/Clipmint
               EXE="$RUNNER_TEMP/Clipmint.app/Contents/MacOS/Clipmint"
               file "$EXE"
+              # an unsigned app shows "damaged" on Apple silicon; ad-hoc signed must verify cleanly
+              codesign --verify --deep --strict --verbose=2 "$RUNNER_TEMP/Clipmint.app"
               ;;
             appimage)
               chmod +x "${{ matrix.file }}"
