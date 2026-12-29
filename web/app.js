@@ -842,25 +842,30 @@ function drawFrame(ctx, v, c, t, W, H, opt = {}) {
     ctx.drawImage(v, (W - dw) / 2 + (0.5 - x) * (dw - W) * (zoom > 1 ? 0.5 : 0), (H - dh) / 2, dw, dh);
     ctx.restore();
   } else if (layout === 'gaming') {
-    // webcam on top, gameplay below (the classic streamer short)
+    // split screen: facecam + gameplay (or any two areas of one video), proportions and order set by the user
     const cam = o.camBox || c.cam || { x: 0.72, y: 0.02, w: 0.26, h: 0.26 };
-    const top = Math.round(H * (o.camSplit || 38) / 100);
-    drawBox(ctx, v, cam.x * vw, cam.y * vh, cam.w * vw, cam.h * vh, 0, 0, W, top);
-    const gh = H - top, gz = (o.gameZoom || 100) / 100;
-    const fitS = Math.min(W / vw, gh / vh), fillS = Math.max(W / vw, gh / vh);
-    const sc = gz >= 1 ? fillS * gz : fitS + (fillS - fitS) * clamp((gz - 0.6) / 0.4, 0, 1); // below 100: show more of the screen
-    const dw = vw * sc, dh = vh * sc;
-    ctx.save(); ctx.beginPath(); ctx.rect(0, top, W, gh); ctx.clip();
-    if (dw < W - 1 || dh < gh - 1) { // fill the gaps with a soft blurred copy
-      blurC.width = 64; blurC.height = Math.round(64 * gh / W);
-      blurC.getContext('2d').drawImage(v, 0, 0, blurC.width, blurC.height);
-      ctx.save(); ctx.filter = 'blur(18px) brightness(0.5)'; ctx.drawImage(blurC, -W * 0.1, top - gh * 0.1, W * 1.2, gh * 1.2); ctx.restore();
+    const camH = Math.round(H * (o.camSplit || 38) / 100), camTop = o.camPos !== 'bottom';
+    const cy0 = camTop ? 0 : H - camH, gy0 = camTop ? camH : 0, gh = H - camH;
+    drawBox(ctx, v, cam.x * vw, cam.y * vh, cam.w * vw, cam.h * vh, 0, cy0, W, camH);
+    ctx.save(); ctx.beginPath(); ctx.rect(0, gy0, W, gh); ctx.clip();
+    if (o.gameBox) {
+      const g = o.gameBox; drawBox(ctx, v, g.x * vw, g.y * vh, g.w * vw, g.h * vh, 0, gy0, W, gh);
+    } else {
+      const gz = (o.gameZoom || 100) / 100;
+      const fitS = Math.min(W / vw, gh / vh), fillS = Math.max(W / vw, gh / vh);
+      const sc = gz >= 1 ? fillS * gz : fitS + (fillS - fitS) * clamp((gz - 0.6) / 0.4, 0, 1); // below 100: show more of the screen
+      const dw = vw * sc, dh = vh * sc;
+      if (dw < W - 1 || dh < gh - 1) { // fill the gaps with a soft blurred copy
+        blurC.width = 64; blurC.height = Math.round(64 * gh / W);
+        blurC.getContext('2d').drawImage(v, 0, 0, blurC.width, blurC.height);
+        ctx.save(); ctx.filter = 'blur(18px) brightness(0.5)'; ctx.drawImage(blurC, -W * 0.1, gy0 - gh * 0.1, W * 1.2, gh * 1.2); ctx.restore();
+      }
+      const dx = dw > W ? clamp(W / 2 - (o.gameX ?? 0.5) * dw, W - dw, 0) : (W - dw) / 2;
+      const dy = dh > gh ? clamp(gy0 + gh / 2 - (o.gameY ?? 0.5) * dh, gy0 + gh - dh, gy0) : gy0 + (gh - dh) / 2;
+      ctx.drawImage(v, dx, dy, dw, dh);
     }
-    const dx = dw > W ? clamp(W / 2 - (o.gameX ?? 0.5) * dw, W - dw, 0) : (W - dw) / 2;
-    const dy = dh > gh ? top + (gh - dh) / 2 : top + (gh - dh) / 2;
-    ctx.drawImage(v, dx, dy, dw, dh);
     ctx.restore();
-    ctx.fillStyle = o.hi; ctx.fillRect(0, top - 3, W, 6);
+    ctx.fillStyle = o.hi; ctx.fillRect(0, (camTop ? camH : gh) - 3, W, 6);
   } else if (layout === 'split' && c.split) {
     const a = trackAt(c.split, t, 'a'), b2 = trackAt(c.split, t, 'b');
     drawCrop(ctx, v, a, y, 0, 0, W, H / 2, zoom);
@@ -875,7 +880,7 @@ function drawFrame(ctx, v, c, t, W, H, opt = {}) {
   if (tr) drawTrans(ctx, tr, W, H);
   // soft vignette at caption zone for readability
   if (!opt.noCaptions) {
-    const cy = H * (layout === 'split' ? 0.5 : layout === 'gaming' ? (o.camSplit || 38) / 100 : o.pos / 100);
+    const cy = H * (layout === 'split' ? 0.5 : layout === 'gaming' ? (o.camPos === 'bottom' ? 100 - (o.camSplit || 38) : (o.camSplit || 38)) / 100 : o.pos / 100);
     const gr = ctx.createLinearGradient(0, cy - H * 0.16, 0, cy + H * 0.16);
     gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(0.5, 'rgba(0,0,0,.22)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = gr; ctx.fillRect(0, cy - H * 0.16, W, H * 0.32);
@@ -951,7 +956,7 @@ function drawCaptions(ctx, c, t, W, H, layout) {
   const gs = editPlan(c).groups;
   const gi = gs.findIndex((g, i) => t >= g.s - 0.05 && t < (gs[i + 1]?.s ?? g.e + 0.5) && t < g.e + 0.7);
   if (gi < 0) return;
-  const cy = H * (layout === 'split' ? 0.5 : layout === 'gaming' ? (c.o.camSplit || 38) / 100 : c.o.pos / 100);
+  const cy = H * (layout === 'split' ? 0.5 : layout === 'gaming' ? (c.o.camPos === 'bottom' ? 100 - (c.o.camSplit || 38) : (c.o.camSplit || 38)) / 100 : c.o.pos / 100);
   renderGroup(ctx, TEMPLATES[c.o.tpl], c.o, gs[gi], t, W, H, cy);
 }
 
@@ -1265,7 +1270,11 @@ function syncGaming() {
   box.hidden = lay !== 'gaming';
   const cam = camOf(c);
   $('eCamX').value = Math.round(cam.x * 100); $('eCamY').value = Math.round(cam.y * 100); $('eCamW').value = Math.round(cam.w * 100); $('eCamH').value = Math.round(cam.h * 100);
-  $('eCamSplit').value = c.o.camSplit || 38; $('eGameX').value = Math.round((c.o.gameX ?? 0.5) * 100); $('eGameZoom').value = c.o.gameZoom || 100;
+  $('eCamSplit').value = c.o.camSplit || 38; $('eGameX').value = Math.round((c.o.gameX ?? 0.5) * 100); $('eGameY').value = Math.round((c.o.gameY ?? 0.5) * 100); $('eGameZoom').value = c.o.gameZoom || 100;
+  $('eSplitPct').textContent = `${c.o.camSplit || 38} / ${100 - (c.o.camSplit || 38)}`;
+  $('eCamPos').value = c.o.camPos || 'top';
+  $('eGameNote').textContent = c.o.gameBox ? 'Gameplay area set by hand (blue box).' : 'Showing the whole gameplay — draw a box to focus on one area.';
+  document.querySelectorAll('#ePickMode button').forEach((b) => b.classList.toggle('on', b.dataset.m === pickMode));
   $('eCamNote').textContent = c.o.camBox ? 'Webcam box set by hand.' : c.cam ? 'Webcam found automatically — adjust it if it’s off.' : 'No webcam found — drag the sliders to frame it.';
   drawCamPick();
 }
@@ -1276,26 +1285,33 @@ function drawCamPick() { // small picture of the whole video with the webcam box
   try { ctx.drawImage(vP, 0, 0, cv.width, cv.height); } catch {}
   const cam = camOf(c); ctx.strokeStyle = c.o.hi || '#3ddc97'; ctx.lineWidth = 3;
   ctx.strokeRect(cam.x * cv.width, cam.y * cv.height, cam.w * cv.width, cam.h * cv.height);
+  if (c.o.gameBox) { const g = c.o.gameBox; ctx.strokeStyle = '#4aa8ff'; ctx.setLineDash([6, 4]); ctx.strokeRect(g.x * cv.width, g.y * cv.height, g.w * cv.width, g.h * cv.height); ctx.setLineDash([]); }
 }
+let pickMode = 'cam';
+document.querySelectorAll('#ePickMode button').forEach((b) => b.onclick = () => { pickMode = b.dataset.m; syncGaming(); });
+document.querySelectorAll('#eSplitPresets button').forEach((b) => b.onclick = () => { const c = S.current; if (!c) return; c.o.camSplit = +b.dataset.v; syncGaming(); refresh(); });
+$('eCamPos').onchange = () => { const c = S.current; if (!c) return; c.o.camPos = $('eCamPos').value; syncGaming(); refresh(); };
+$('eGameY').addEventListener('input', () => { if (S.current) { S.current.o.gameY = +$('eGameY').value / 100; delete S.current.o.gameBox; syncGaming(); refresh(); } });
+$('eGameReset').onclick = () => { const c = S.current; if (!c) return; delete c.o.gameBox; c.o.gameX = 0.5; c.o.gameY = 0.5; c.o.gameZoom = 100; syncGaming(); refresh(); };
 const setCam = () => { const c = S.current; if (!c) return; const w = +$('eCamW').value / 100, h = +$('eCamH').value / 100; c.o.camBox = { x: Math.min(+$('eCamX').value / 100, 1 - w), y: Math.min(+$('eCamY').value / 100, 1 - h), w, h }; $('eCamNote').textContent = 'Webcam box set by hand.'; drawCamPick(); refresh(); };
 ['eCamX', 'eCamY', 'eCamW', 'eCamH'].forEach((id) => $(id).addEventListener('input', setCam));
-$('eCamSplit').addEventListener('input', () => { if (S.current) { S.current.o.camSplit = +$('eCamSplit').value; refresh(); } });
-$('eGameX').addEventListener('input', () => { if (S.current) { S.current.o.gameX = +$('eGameX').value / 100; refresh(); } });
-$('eGameZoom').addEventListener('input', () => { if (S.current) { S.current.o.gameZoom = +$('eGameZoom').value; refresh(); } });
+$('eCamSplit').addEventListener('input', () => { if (S.current) { S.current.o.camSplit = +$('eCamSplit').value; $('eSplitPct').textContent = `${S.current.o.camSplit} / ${100 - S.current.o.camSplit}`; refresh(); } });
+$('eGameX').addEventListener('input', () => { if (S.current) { S.current.o.gameX = +$('eGameX').value / 100; delete S.current.o.gameBox; syncGaming(); refresh(); } });
+$('eGameZoom').addEventListener('input', () => { if (S.current) { S.current.o.gameZoom = +$('eGameZoom').value; delete S.current.o.gameBox; syncGaming(); refresh(); } });
 $('eCamAuto').onclick = () => { const c = S.current; if (!c) return; delete c.o.camBox; syncGaming(); refresh(); };
 // drag on the small picture to draw the webcam box
 (() => {
   const cv = $('eCamPick'); let st = null;
   const pt = (e) => { const r = cv.getBoundingClientRect(); return [clamp((e.clientX - r.left) / r.width, 0, 1), clamp((e.clientY - r.top) / r.height, 0, 1)]; };
   cv.addEventListener('pointerdown', (e) => { st = pt(e); cv.setPointerCapture(e.pointerId); });
-  cv.addEventListener('pointermove', (e) => { if (!st || !S.current) return; const [x, y] = pt(e); const w = Math.abs(x - st[0]), h = Math.abs(y - st[1]); if (w < 0.03 || h < 0.03) return; S.current.o.camBox = { x: Math.min(x, st[0]), y: Math.min(y, st[1]), w, h }; syncGaming(); refresh(); });
+  cv.addEventListener('pointermove', (e) => { if (!st || !S.current) return; const [x, y] = pt(e); const w = Math.abs(x - st[0]), h = Math.abs(y - st[1]); if (w < 0.03 || h < 0.03) return; S.current.o[pickMode === 'game' ? 'gameBox' : 'camBox'] = { x: Math.min(x, st[0]), y: Math.min(y, st[1]), w, h }; syncGaming(); refresh(); });
   cv.addEventListener('pointerup', () => { st = null; });
 })();
 bind('eTrack', (o, e) => o.trackMode = e.value, 'change');
 bind('eZoom', (o, e) => o.zoom = +e.value);
 
 // brand style: copy this clip's look to every clip, and remember it for next time
-const STYLE_KEYS = ['tpl', 'hi', 'hi2', 'fg', 'pos', 'size', 'filler', 'upper', 'hook', 'prog', 'keywords', 'emojis', 'cutPauses', 'sfxLevel', 'zoomStyle', 'aspect', 'layout', 'camBox', 'camSplit', 'gameX', 'gameZoom', 'logoId', 'logoPos', 'logoSize', 'logoOp', 'cta', 'ctaOn', 'enhance', 'music', 'musicVol', 'look', 'bri', 'con', 'sat', 'vig', 'grain', 'bars', 'trans'];
+const STYLE_KEYS = ['tpl', 'hi', 'hi2', 'fg', 'pos', 'size', 'filler', 'upper', 'hook', 'prog', 'keywords', 'emojis', 'cutPauses', 'sfxLevel', 'zoomStyle', 'aspect', 'layout', 'camBox', 'camSplit', 'camPos', 'gameBox', 'gameX', 'gameY', 'gameZoom', 'logoId', 'logoPos', 'logoSize', 'logoOp', 'cta', 'ctaOn', 'enhance', 'music', 'musicVol', 'look', 'bri', 'con', 'sat', 'vig', 'grain', 'bars', 'trans'];
 $('eApplyAll').onclick = () => {
   const src = S.current.o, pick = Object.fromEntries(STYLE_KEYS.map((k) => [k, src[k]]));
   for (const c of S.clips) { Object.assign(c.o, pick); c._plan = null; }
