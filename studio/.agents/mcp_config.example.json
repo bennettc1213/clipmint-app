@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "clipmint-studio": {
+      "command": "/path/to/clipmint-app/studio/.venv/bin/python",
+      "args": ["-m", "clipmint_studio.integrations.mcp_server"]
+    }
+  }
+}
