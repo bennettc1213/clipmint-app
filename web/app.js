@@ -134,16 +134,59 @@ zone.onclick = () => $('file').click();
 zone.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('file').click(); } };
 $('file').onchange = (e) => e.target.files[0] && pickFile(e.target.files[0]);
 
-/* ---------- paste a link (desktop app: downloads with yt-dlp on this computer) ---------- */
+/* ---------- paste a link (desktop app or local companion: downloads with yt-dlp on this computer) ---------- */
 (() => {
   const D = window.clipmintDesktop, row = $('linkRow'); if (!row) return;
   const msg = $('linkMsg'), txt = $('linkTxt'), bar = $('linkBar');
   const show = (t, p, err) => { msg.hidden = false; msg.classList.toggle('err', !!err); txt.textContent = t; if (p != null) bar.style.width = Math.round(p * 100) + '%'; $('linkCancel').hidden = !!err || p === 1; };
-  if (!D || !D.links) {
+  const noLinks = () => {
     row.classList.add('off');
     $('linkNote').innerHTML = '';
-    $('linkNote').append('Pasting links works in the ', Object.assign(el('a', '', 'Clipmint desktop app'), { href: 'https://github.com/bennettc1213/clipmint-app#get-clipmint', target: '_blank', rel: 'noopener' }), '. Here, drop the video file instead.');
-    $('linkGo').onclick = () => show('Links need the desktop app (browsers can’t download from YouTube or Twitch). Drop the video file here instead.', 0, true);
+    $('linkNote').append('Pasting links works in the ', Object.assign(el('a', '', 'Clipmint desktop app'), { href: 'https://github.com/bennettc1213/clipmint-app#get-clipmint', target: '_blank', rel: 'noopener' }), ', or when Clipmint runs locally (scripts/linkserve.py). Here, drop the video file instead.');
+    $('linkGo').onclick = () => show('Links need the desktop app or the local downloader (browsers can’t download from YouTube or Twitch). Drop the video file here instead.', 0, true);
+  };
+  if (!D || !D.links) {
+    // Browser: a local companion (scripts/linkserve.py) serving this page can download links too.
+    (async () => {
+      try {
+        const ctl = new AbortController(), tmr = setTimeout(() => ctl.abort(), 1500);
+        const r = await fetch('/api/health', { signal: ctl.signal }); clearTimeout(tmr);
+        const h = r.ok ? await r.json().catch(() => null) : null;
+        if (!h || !h.links) return noLinks();
+        let busy = false, jobId = null, cancelled = false;
+        const go = async () => {
+          const url = $('linkUrl').value.trim();
+          if (!url) { $('linkUrl').focus(); return; }
+          if (busy) return; busy = true; cancelled = false; $('linkGo').disabled = true;
+          show('Starting…', 0);
+          try {
+            let res = await fetch('/api/fetch-link', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url, quality: $('linkQ').value }) });
+            const j = await res.json().catch(() => ({}));
+            if (!res.ok || !j.id) throw new Error(j.error || 'The download could not start.');
+            jobId = j.id;
+            for (;;) {
+              if (cancelled) throw new Error('Download cancelled.');
+              await wait(700);
+              res = await fetch(`/api/fetch-link/${jobId}`);
+              const s = await res.json().catch(() => null);
+              if (!s) throw new Error('Lost contact with the local downloader. Is linkserve.py still running?');
+              if (s.state === 'running') { show(s.msg, s.p); continue; }
+              if (s.state === 'error') throw new Error(s.error || 'The download failed.');
+              show('Downloaded · loading video…', 1);
+              const blob = await (await fetch(s.fileUrl)).blob();
+              pickFile(new File([blob], s.fileName || 'video.mp4', { type: blob.type || 'video/mp4' }));
+              show(`Ready: ${s.title || s.fileName || 'video'} — press Get clips`, 1);
+              $('linkUrl').value = ''; window.CM?.toast('Video downloaded', 'ok');
+              break;
+            }
+          } catch (e) { show(e.message || 'The download failed.', null, true); }
+          busy = false; jobId = null; $('linkGo').disabled = false;
+        };
+        $('linkGo').onclick = go;
+        $('linkUrl').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } };
+        $('linkCancel').onclick = async () => { cancelled = true; if (jobId) try { await fetch(`/api/fetch-link/${jobId}/cancel`, { method: 'POST' }); } catch {} };
+      } catch { noLinks(); }
+    })();
     return;
   }
   let busy = false;

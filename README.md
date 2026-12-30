@@ -38,7 +38,7 @@ All versions: [Releases page](https://github.com/bennettc1213/clipmint-app/relea
 
 ## What it does
 
-- **Paste a YouTube or Twitch link** (desktop app): picks 720p, 1080p or the best quality and downloads it on your computer with [yt-dlp](https://github.com/yt-dlp/yt-dlp) and ffmpeg, which the app fetches from their official releases the first time and keeps updated. Only use videos you own or have permission to clip. Downloads are kept in the app's data folder for 3 days.
+- **Paste a YouTube or Twitch link**: picks 720p, 1080p or the best quality and downloads it on your computer with [yt-dlp](https://github.com/yt-dlp/yt-dlp) and ffmpeg, which it fetches from their official releases the first time and keeps updated. Works in the desktop app, and in the web app when it runs locally through the companion server (`python3 scripts/linkserve.py`, or the `scripts/start-*` launchers — on the hosted web page, drop the video file instead). Only use videos you own or have permission to clip. Downloads are kept for 3 days, then deleted.
 - **Transcription quality**: *Accurate* (default) uses Whisper Base and *Best* uses Whisper Small. Each downloads once (~80 MB / ~250 MB) and is cached; *Fast* uses the built-in Whisper Tiny. English uses the English-only versions, which are more accurate for fast speech.
 - **Split screen** (facecam + gameplay, works on any video): the facecam is found automatically; in *Frame* draw a facecam box and a gameplay box on the picture, pick 50/50, 40/60, 30/70 or any split, and put the facecam on top or bottom.
 - **Frame-perfect export**: every frame is rendered and encoded (H.264, 1080×1920, 30 fps, ~10 Mbps), so clips are smooth even on slow computers. Browsers without WebCodecs fall back to real-time recording.
@@ -89,8 +89,10 @@ Transcription, face tracking, editing and rendering all run on your device. Your
 ## Build from source
 
 ```bash
-# web app: any static server
+# web app: any static server (paste-a-link needs the companion below, not a plain static server)
 cd web && python3 -m http.server 8080
+# …or the local companion: serves the web app on http://127.0.0.1:8080 and downloads pasted links with yt-dlp
+python3 scripts/linkserve.py
 
 # desktop app
 cd desktop && npm install && npm start      # run
